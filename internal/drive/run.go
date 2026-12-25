@@ -59,11 +59,11 @@ func (p Plan) Run(ctx context.Context, progress Progress) error {
 	if err := sweep(p.root); err != nil {
 		return err
 	}
-	if err := errors.CombineErrors(os.MkdirAll(local(p.root, stagingPath), 0o755), syncDrive(p.root)); err != nil {
+	if err := errors.CombineErrors(makeDir(local(p.root, stagingPath)), syncDrive(p.root)); err != nil {
 		return errors.Wrap(err, "drive")
 	}
 	err := r.apply(ctx)
-	if saving := errors.CombineErrors(r.save(), syncDrive(p.root)); saving != nil {
+	if saving := errors.CombineErrors(r.save(ctx), syncDrive(p.root)); saving != nil {
 		return errors.CombineErrors(err, saving)
 	}
 	return errors.CombineErrors(err, errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive"))
@@ -85,7 +85,7 @@ func (r *runner) apply(ctx context.Context) error {
 		r.expect(db)
 		r.manifest.Files[db] = entry{Foreign: r.manifest.Files[db].Foreign, SHA256: was.SHA256, Size: was.Size}
 	}
-	if err := r.manifest.write(p.root); err != nil {
+	if err := r.manifest.write(ctx, p.root); err != nil {
 		return err
 	}
 	if err := r.copyAll(ctx); err != nil {
@@ -110,6 +110,24 @@ func (r *runner) expect(file string) {
 	r.manifest.Files[file] = entry{Foreign: there && (!listed || was.Foreign)}
 }
 
+func makeDir(dir string) error {
+	err := os.Mkdir(dir, 0o755)
+	if errors.Is(err, fs.ErrNotExist) && filepath.Dir(dir) != dir {
+		if err := makeDir(filepath.Dir(dir)); err != nil {
+			return err
+		}
+		err = os.Mkdir(dir, 0o755)
+	}
+	if err == nil {
+		dropCompanion(dir)
+		return nil
+	}
+	if st, serr := os.Stat(dir); serr == nil && st.IsDir() {
+		return nil
+	}
+	return err
+}
+
 // ! sweep removes what a stopped export was writing, but not the folder.
 func sweep(root string) error {
 	left, err := os.ReadDir(local(root, stagingPath))
@@ -132,12 +150,12 @@ func (r *runner) forget(file string) {
 }
 
 // ! save makes the drive hold what the manifest says before it says so.
-func (r *runner) save() error {
+func (r *runner) save(ctx context.Context) error {
 	if err := syncDrive(r.plan.root); err != nil {
 		return errors.Wrap(err, "drive")
 	}
 	r.saved = time.Now()
-	return r.manifest.write(r.plan.root)
+	return r.manifest.write(ctx, r.plan.root)
 }
 
 // ! makeRoom only gives up the old library's files first when the new ones don't fit beside them.
@@ -277,7 +295,7 @@ func (r *runner) copy(ctx context.Context, f library.File, staging string, buf [
 	if time.Since(r.saved) < checkpoint {
 		return nil
 	}
-	return r.save()
+	return r.save(ctx)
 }
 
 func (r *runner) advance(n int64, file string) {
@@ -306,7 +324,7 @@ func (r *runner) place(ctx context.Context, in io.Reader, file, staging string, 
 
 func (r *runner) swap(file, staging string) error {
 	dst := local(r.plan.root, file)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := makeDir(filepath.Dir(dst)); err != nil {
 		return errors.Wrap(err, "drive")
 	}
 	return errors.Wrap(os.Rename(local(r.plan.root, stagingPath+"/"+staging), dst), "drive")
@@ -314,7 +332,7 @@ func (r *runner) swap(file, staging string) error {
 
 func (r *runner) stage(ctx context.Context, in io.Reader, file, staging string, buf []byte, copied func(int64)) (sum string, n int64, err error) {
 	tmp := local(r.plan.root, stagingPath+"/"+staging)
-	if err := os.MkdirAll(filepath.Dir(tmp), 0o755); err != nil {
+	if err := makeDir(filepath.Dir(tmp)); err != nil {
 		return "", 0, errors.Wrap(err, "drive")
 	}
 	out, err := os.Create(tmp)
@@ -344,6 +362,7 @@ func (r *runner) stage(ctx context.Context, in io.Reader, file, staging string, 
 	if err := errors.CombineErrors(err, out.Close()); err != nil {
 		return "", 0, errors.Wrapf(err, "%s", file)
 	}
+	dropCompanion(tmp)
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
@@ -377,7 +396,7 @@ func (r *runner) publish(ctx context.Context) error {
 	}
 	for _, m := range r.plan.Moves {
 		dst := local(r.plan.root, m.File.Path)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := makeDir(filepath.Dir(dst)); err != nil {
 			return errors.Wrap(err, "drive")
 		}
 		if err := os.Rename(local(r.plan.root, m.From), dst); err != nil {
@@ -387,7 +406,7 @@ func (r *runner) publish(ctx context.Context) error {
 		delete(r.manifest.Files, m.From)
 		r.prune(m.From)
 	}
-	if err := r.save(); err != nil {
+	if err := r.save(ctx); err != nil {
 		return err
 	}
 	for _, db := range staged {
@@ -398,7 +417,7 @@ func (r *runner) publish(ctx context.Context) error {
 	for _, db := range r.plan.Publish {
 		r.manifest.Files[db] = entries[db]
 	}
-	return r.save()
+	return r.save(ctx)
 }
 
 func build(ctx context.Context, db string, t onelib.Tables) ([]byte, error) {

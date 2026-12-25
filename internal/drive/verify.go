@@ -28,7 +28,7 @@ type Report struct {
 // ! Players write to the databases, so a changed one is fine if it can be read and its files are there.
 // ! Files that are wrong are written again by the next export.
 func Verify(ctx context.Context, root string, progress Progress) (Report, error) {
-	m, found, err := readManifest(root)
+	m, found, err := readManifest(ctx, root)
 	if err != nil {
 		return Report{}, err
 	}
@@ -87,7 +87,7 @@ func Verify(ctx context.Context, root string, progress Progress) (Report, error)
 	if !broken {
 		return report, nil
 	}
-	return report, errors.Wrap(errors.CombineErrors(m.write(root), os.RemoveAll(local(root, stagingPath))), "the drive can't be marked for repair")
+	return report, errors.Wrap(errors.CombineErrors(m.write(ctx, root), os.RemoveAll(local(root, stagingPath))), "the drive can't be marked for repair")
 }
 
 func check(ctx context.Context, root, file string, m manifest) (problem string, n int64, err error) {

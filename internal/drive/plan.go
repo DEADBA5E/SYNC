@@ -69,7 +69,10 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 	if o.Space != nil {
 		p.space = o.Space
 	}
-	old, found, err := readManifest(root)
+	old, found, err := readManifest(ctx, root)
+	if ctx.Err() != nil {
+		return Plan{}, ctx.Err()
+	}
 	if err != nil {
 		if !o.Force {
 			return Plan{}, errors.Newf("%v; start over with -force", err)

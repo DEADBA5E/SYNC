@@ -2,6 +2,7 @@ package drive
 
 import (
 	"os"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 
@@ -30,6 +31,12 @@ func syncDrive(root string) error {
 }
 
 func uncached(f *os.File) { _, _ = unix.FcntlInt(f.Fd(), unix.F_NOCACHE, 1) }
+
+// ! dropCompanion removes the ._ file that macOS puts beside a file or folder it has just made on a FAT drive. It holds
+// ! which app made the file, which macOS doesn't let anyone turn off, and it stays away once it is removed.
+func dropCompanion(file string) {
+	_ = os.Remove(filepath.Join(filepath.Dir(file), "._"+filepath.Base(file)))
+}
 
 func space(root string) (free, block int64, err error) {
 	var st unix.Statfs_t

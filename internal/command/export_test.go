@@ -176,7 +176,7 @@ func TestExport(t *testing.T) {
 		for _, tc := range []struct{ file, name, want string }{
 			{file: pdb.Path, name: "another library", want: "a library that deadsync didn't write"},
 			{file: "Contents/House/one.wav", name: "another file", want: "1 files that deadsync didn't write"},
-			{file: "PIONEER/deadsync.json", name: "damaged list", want: "is damaged"},
+			{file: "PIONEER/deadsync.db", name: "damaged list", want: "is damaged"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -286,7 +286,7 @@ func TestKeep(t *testing.T) {
 				require.NoError(r.t, os.Rename(filepath.Join(r.music, "House"), filepath.Join(r.music, "Disco")))
 				require.NoError(r.t, fixture.Sync(r.t.Context(), r.db, r.music))
 			}, first: []string{three, "/Contents/Disco/two.wav", "/Contents/Disco/one.wav"}, name: "renamed folder", said: "2 play histories", second: []string{"/Contents/Disco/one.wav"}, tagged: []string{"/Contents/Disco/one.wav", three}},
-			{args: []string{"-force"}, change: func(r rig) { require.NoError(r.t, os.Remove(r.on("PIONEER/deadsync.json"))) }, first: []string{three, two, one}, name: "another program's library", said: "2 play histories", second: []string{one}, tagged: []string{one, three}},
+			{args: []string{"-force"}, change: func(r rig) { require.NoError(r.t, os.Remove(r.on("PIONEER/deadsync.db"))) }, first: []string{three, two, one}, name: "another program's library", said: "2 play histories", second: []string{one}, tagged: []string{one, three}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()

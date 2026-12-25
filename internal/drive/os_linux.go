@@ -18,6 +18,8 @@ func syncDrive(root string) error {
 
 func uncached(f *os.File) { _ = unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED) }
 
+func dropCompanion(string) {}
+
 func space(root string) (free, block int64, err error) {
 	var st unix.Statfs_t
 	err = unix.Statfs(root, &st)

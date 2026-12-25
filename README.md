@@ -21,8 +21,8 @@ deadsync verify /Volumes/USB                     # check a drive later
 
 Make a `.cdb` library with [deadbea7](https://github.com/DEADBA5E/BEA7): `deadbea7 analyze ~/Music`.
 
-1. **Plan.** Compare the library with the receipt that the last export left on the drive, `PIONEER/deadsync.json`. The receipt is trusted, so files are only looked at when they are about to change. With `-verify`, every file is looked at.
-2. **Copy.** Write the audio, artwork and analysis files that are new or changed. Tracks keep the folders they have in the library, so editing a tag never copies audio again, and a renamed folder is only moved.
+1. **Plan.** Compare the library with the receipt that the last export left on the drive, `PIONEER/deadsync.db`, a SQLite file. The receipt is trusted, so files are only looked at when they are about to change. With `-verify`, every file is looked at.
+2. **Copy.** Write the audio, artwork and analysis files that are new or changed. Tracks keep the folders they have in the library, so editing a tag never copies audio again, and a renamed folder is only moved. On a Mac, no `._` files are left beside what it writes.
 3. **Publish.** Replace the databases last. A stopped export leaves the old library in place, and the next one carries on from there. If the drive is too full to hold old and new files together, the old ones go first.
 4. **Verify**, if asked. Read every file back and compare it with what was copied. The drive is ready to play before this starts. The next export repairs what is wrong.
 
