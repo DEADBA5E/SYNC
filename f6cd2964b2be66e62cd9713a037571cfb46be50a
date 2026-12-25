@@ -1,0 +1,11 @@
+{
+  "base": "aefaee15c0be90f79c2ef77559554177766d7dbf",
+  "commit": "ca2a1828da3f0e5d615df99ed22996b9adaf27c1",
+  "cost_usd": 0.3801182000000001,
+  "findings": [],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Exports now rewrite a track's analysis files when its VBR data changes, or when its analysis changes in a library without checksums. The key change matches what anlz.Rewrite uses (VBR only affects DAT files) and is covered by a new test, so it looks safe; this comes from reading the code, as I did not run the tests.",
+  "tree": "f6cd2964b2be66e62cd9713a037571cfb46be50a",
+  "version": 1
+}
