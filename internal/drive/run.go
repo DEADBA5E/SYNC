@@ -1,0 +1,323 @@
+package drive
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/DEADBA5E/CDB/onelib"
+	"github.com/cockroachdb/errors"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/DEADBA5E/SYNC/internal/library"
+	"github.com/DEADBA5E/SYNC/pdb"
+)
+
+const (
+	blockSize  = 1 << 20
+	checkpoint = 15 * time.Second
+	workers    = 4
+)
+
+type Progress func(done, total int64, file string)
+
+type runner struct {
+	done     int64
+	known    map[string]string
+	manifest manifest
+	mu       sync.Mutex
+	plan     Plan
+	progress Progress
+	saved    time.Time
+	total    int64
+}
+
+// ! Run brings the drive up to date. The databases go last, so until then the drive keeps its old library,
+// ! and a stopped run picks up where it was.
+func (p Plan) Run(ctx context.Context, progress Progress) (err error) {
+	if p.Empty() {
+		return nil
+	}
+	r := &runner{known: p.old.folded(), manifest: manifest{Files: maps.Clone(p.old.Files), Version: manifestVersion}, plan: p, progress: progress, saved: time.Now(), total: p.Bytes()}
+	defer func() {
+		err = errors.CombineErrors(err, errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive"))
+	}()
+	if err := r.makeRoom(); err != nil {
+		return err
+	}
+	for _, f := range p.Copy {
+		r.expect(f.Path)
+	}
+	for _, m := range p.Moves {
+		r.expect(m.File.Path)
+	}
+	for _, db := range p.Publish {
+		r.expect(db)
+	}
+	if err := r.manifest.write(p.root); err != nil {
+		return err
+	}
+	if err := r.copyAll(ctx); err != nil {
+		return errors.CombineErrors(err, r.save())
+	}
+	if err := r.publish(ctx); err != nil {
+		return errors.CombineErrors(err, r.save())
+	}
+	for _, f := range p.Delete {
+		if err := r.remove(f); err != nil {
+			return errors.CombineErrors(err, r.save())
+		}
+	}
+	return r.save()
+}
+
+func (r *runner) expect(file string) {
+	r.forget(file)
+	r.manifest.Files[file] = entry{}
+}
+
+// ! forget drops the entry of a file whose name was spelled in other case.
+func (r *runner) forget(file string) {
+	if was, ok := r.known[library.Fold(file)]; ok {
+		delete(r.manifest.Files, was)
+	}
+}
+
+// ! save makes the drive hold what the manifest says before it says so.
+func (r *runner) save() error {
+	if err := syncDrive(r.plan.root); err != nil {
+		return errors.Wrap(err, "drive")
+	}
+	r.saved = time.Now()
+	return r.manifest.write(r.plan.root)
+}
+
+// ! makeRoom only gives up the old library's files first when the new ones don't fit beside them.
+func (r *runner) makeRoom() error {
+	free, block, err := space(r.plan.root)
+	if err != nil {
+		return errors.Wrap(err, "drive")
+	}
+	if block == 0 {
+		return nil
+	}
+	const spare = 16 << 20
+	need := int64(spare)
+	for _, f := range r.plan.Copy {
+		need += (f.Size + block - 1) / block * block
+	}
+	if need <= free {
+		return nil
+	}
+	var old int64
+	for _, f := range append(paths(r.plan.Copy), r.plan.Delete...) {
+		old += (r.plan.old.Files[f].Size + block - 1) / block * block
+	}
+	if need > free+old {
+		return errors.Newf("%s is too small: %s more is needed", r.plan.root, Size(need-free-old))
+	}
+	for _, f := range r.plan.Delete {
+		if err := r.remove(f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func paths(files []library.File) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = f.Path
+	}
+	return out
+}
+
+func (r *runner) copyAll(ctx context.Context) error {
+	jobs := make(chan library.File)
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		defer close(jobs)
+		for _, f := range r.plan.Copy {
+			select {
+			case jobs <- f:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	})
+	for i := range workers {
+		g.Go(func() error {
+			buf := make([]byte, blockSize)
+			for f := range jobs {
+				if err := r.copy(ctx, f, strconv.Itoa(i), buf); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	return g.Wait()
+}
+
+func (r *runner) copy(ctx context.Context, f library.File, staging string, buf []byte) error {
+	in, err := open(ctx, f)
+	if err != nil {
+		return errors.Wrapf(err, "%s", f.Path)
+	}
+	defer in.Close()
+	copied := func(n int64) {
+		if f.Source != "" {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.advance(n, f.Path)
+		}
+	}
+	sum, n, err := r.place(ctx, in, f.Path, staging, buf, copied)
+	if err != nil {
+		return err
+	}
+	if f.Source != "" && n != f.Size {
+		return errors.Newf("%s changed while it was copied; import it again", f.Source)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.manifest.Files[f.Path] = entry{Key: f.Key, SHA256: sum, Size: n}
+	if f.Source == "" {
+		r.advance(f.Size, f.Path)
+	}
+	if time.Since(r.saved) < checkpoint {
+		return nil
+	}
+	return r.save()
+}
+
+func (r *runner) advance(n int64, file string) {
+	r.done += n
+	if r.progress != nil {
+		r.progress(r.done, r.total, file)
+	}
+}
+
+func open(ctx context.Context, f library.File) (io.ReadCloser, error) {
+	if f.Source != "" {
+		return os.Open(f.Source)
+	}
+	b, err := f.Make(ctx)
+	return io.NopCloser(bytes.NewReader(b)), err
+}
+
+// ! place writes a file beside the drive's others and then swaps it in, so no name ever holds half a file.
+func (r *runner) place(ctx context.Context, in io.Reader, file, staging string, buf []byte, copied func(int64)) (sum string, n int64, err error) {
+	tmp, dst := local(r.plan.root, stagingPath+"/"+staging), local(r.plan.root, file)
+	if err := errors.CombineErrors(os.MkdirAll(filepath.Dir(tmp), 0o755), os.MkdirAll(filepath.Dir(dst), 0o755)); err != nil {
+		return "", 0, errors.Wrap(err, "drive")
+	}
+	out, err := os.Create(tmp)
+	if err != nil {
+		return "", 0, errors.Wrap(err, "drive")
+	}
+	uncached(out)
+	h := sha256.New()
+	for err == nil {
+		var got int
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		got, err = io.ReadFull(in, buf)
+		if got > 0 {
+			h.Write(buf[:got])
+			if _, werr := out.Write(buf[:got]); werr != nil {
+				err = werr
+			}
+			n += int64(got)
+			copied(int64(got))
+		}
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		err = nil
+	}
+	if err := errors.CombineErrors(err, out.Close()); err != nil {
+		return "", 0, errors.Wrapf(err, "%s", file)
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, errors.Wrap(os.Rename(tmp, dst), "drive")
+}
+
+func (r *runner) publish(ctx context.Context) error {
+	made := map[string][]byte{}
+	for _, db := range r.plan.Publish {
+		b, err := build(ctx, db, r.plan.export.Tables)
+		if err != nil {
+			return err
+		}
+		made[db] = b
+	}
+	for _, m := range r.plan.Moves {
+		dst := local(r.plan.root, m.File.Path)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return errors.Wrap(err, "drive")
+		}
+		if err := os.Rename(local(r.plan.root, m.From), dst); err != nil {
+			return errors.Wrap(err, "drive")
+		}
+		r.manifest.Files[m.File.Path] = r.plan.old.Files[m.From]
+		delete(r.manifest.Files, m.From)
+		r.prune(m.From)
+	}
+	if err := r.save(); err != nil {
+		return err
+	}
+	for _, db := range r.plan.Publish {
+		sum, n, err := r.place(ctx, bytes.NewReader(made[db]), db, "database", make([]byte, blockSize), func(int64) {})
+		if err != nil {
+			return err
+		}
+		r.manifest.Files[db] = entry{Key: r.plan.key, SHA256: sum, Size: n}
+	}
+	return r.save()
+}
+
+func build(ctx context.Context, db string, t onelib.Tables) ([]byte, error) {
+	if db == pdb.Path {
+		return pdb.Build(t)
+	}
+	dir, err := os.MkdirTemp("", "deadsync-*")
+	if err != nil {
+		return nil, errors.Wrap(err, "drive")
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "library.db")
+	if err := onelib.WriteFile(ctx, file, t); err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(file)
+	return b, errors.Wrap(err, "drive")
+}
+
+func (r *runner) remove(file string) error {
+	if err := os.Remove(local(r.plan.root, file)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Wrap(err, "drive")
+	}
+	delete(r.manifest.Files, file)
+	r.prune(file)
+	return nil
+}
+
+// ! prune removes the folders that a file leaves empty. Removing one that isn't empty fails, which is fine.
+func (r *runner) prune(file string) {
+	for dir := path.Dir(file); path.Dir(dir) != "."; dir = path.Dir(dir) {
+		if os.Remove(local(r.plan.root, dir)) != nil {
+			return
+		}
+	}
+}

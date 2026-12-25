@@ -2,7 +2,7 @@
 
 Writes your DJ library to a USB drive or SD card that Pioneer and AlphaTheta players read, without rekordbox.
 
-> In development: `deadsync` checks its arguments but doesn't write drives yet.
+> In development: exports load on emulated players, but haven't been tried on real ones yet. Keep a copy of a drive you need.
 
 ## Motivation
 
@@ -21,10 +21,12 @@ deadsync verify /Volumes/USB                     # check a drive later
 
 Make a `.cdb` library with [deadbea7](https://github.com/DEADBA5E/BEA7): `deadbea7 analyze ~/Music`.
 
-1. **Plan.** Compare the library with what is already on the drive.
-2. **Copy.** Write the audio, artwork and analysis files that are new or changed.
-3. **Publish.** Replace the databases last, so a stopped export leaves the old library in place.
-4. **Verify**, if asked. The drive is ready to play before this starts.
+1. **Plan.** Compare the library with the list that the last export left on the drive, `PIONEER/deadsync.json`.
+2. **Copy.** Write the audio, artwork and analysis files that are new or changed. Tracks keep the folders they have in the library, so editing a tag never copies audio again, and a renamed folder is only moved.
+3. **Publish.** Replace the databases last. A stopped export leaves the old library in place, and the next one carries on from there. If the drive is too full to hold old and new files together, the old ones go first.
+4. **Verify**, if asked. Read every file back and compare it with what was copied. The drive is ready to play before this starts. The next export repairs what is wrong.
+
+`deadsync` doesn't replace a library or files that it didn't write unless told to with `-force`. Play histories and My Tags on the drive are lost when its databases are replaced.
 
 A drive can hold two databases, and players differ in which they read:
 
@@ -44,6 +46,14 @@ god hooks install
 god vet
 god test
 ```
+
+`TestPlayers` loads an exported track on the players' own firmware. It needs a checkout of [cdj-nxs2-qemu](https://github.com/DEADBA5E/cdj-nxs2-qemu) with the `cdj3000`, `cdj3000v322` and `omnisduo` firmware installed, and skips without it:
+
+```sh
+SYNC_EMULATOR=~/src/cdj-nxs2-qemu god test
+```
+
+Add `SYNC_SCREENS=DIR` to keep each player's screen.
 
 ## License
 

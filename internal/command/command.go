@@ -2,20 +2,24 @@ package command
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/DEADBA5E/CDB/cli"
 	"github.com/DEADBA5E/CDB/source"
 	"github.com/cockroachdb/errors"
+
+	"github.com/DEADBA5E/SYNC/internal/drive"
+	"github.com/DEADBA5E/SYNC/internal/library"
 )
 
-var (
-	errUnfinished = errors.New("not implemented yet")
-	formats       = []string{"pdb", "onelibrary", "both"}
-)
+var formats = []string{"pdb", "onelibrary", "both"}
 
 type tool struct{ err, out io.Writer }
 
@@ -70,7 +74,7 @@ type request struct {
 	plan   bool
 }
 
-func (t tool) write(ctx context.Context, src string, r request) error {
+func (t tool) write(ctx context.Context, src string, r request) (err error) {
 	if err := isFolder(r.drive); err != nil {
 		return err
 	}
@@ -82,7 +86,91 @@ func (t tool) write(ctx context.Context, src string, r request) error {
 	if err != nil {
 		return err
 	}
-	return errors.CombineErrors(errors.Wrap(errUnfinished, "export"), db.Close())
+	defer func() { err = errors.CombineErrors(err, db.Close()) }()
+	root, err := filepath.Abs(r.drive)
+	if err != nil {
+		return err
+	}
+	export, err := library.Load(ctx, db, found[0], filepath.Base(root))
+	if err != nil {
+		return err
+	}
+	for _, f := range export.Missing {
+		fmt.Fprintf(t.err, "%s: no audio file, left out\n", f)
+	}
+	if export.Tracks == 0 {
+		return errors.Newf("%s has no tracks to export", found[0].Library)
+	}
+	p, err := drive.NewPlan(ctx, root, export, drive.Options{Force: r.force, OneLibrary: r.format != "pdb", PDB: r.format != "onelibrary"})
+	if err != nil {
+		return err
+	}
+	if r.plan {
+		for _, line := range p.List() {
+			fmt.Fprintln(t.out, line)
+		}
+	}
+	fmt.Fprintf(t.out, "%s: %d tracks, %d files to write (%s), %d to move, %d to remove, %d up to date\n",
+		r.drive, export.Tracks, len(p.Copy)+len(p.Publish), drive.Size(p.Bytes()), len(p.Moves), len(p.Delete), p.Same)
+	if export.Unanalyzed > 0 {
+		fmt.Fprintf(t.out, "%d tracks have no analysis; players will analyze them when loaded\n", export.Unanalyzed)
+	}
+	if r.plan {
+		return nil
+	}
+	start := time.Now()
+	show, done := t.progress()
+	err = p.Run(ctx, show)
+	done()
+	if err != nil {
+		return err
+	}
+	if !p.Empty() {
+		fmt.Fprintf(t.out, "%s is ready to play (%s)\n", r.drive, time.Since(start).Round(time.Second/10))
+	}
+	if r.check {
+		return t.readBack(ctx, r.drive)
+	}
+	return nil
+}
+
+// ! progress draws one line that updates itself, and nothing when the output isn't a terminal.
+func (t tool) progress() (show drive.Progress, done func()) {
+	const every = time.Second / 5
+	f, ok := t.err.(*os.File)
+	if !ok {
+		return nil, func() {}
+	}
+	if st, err := f.Stat(); err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return nil, func() {}
+	}
+	start, last := time.Now(), time.Time{}
+	return func(n, total int64, file string) {
+		if time.Since(last) < every {
+			return
+		}
+		last = time.Now()
+		rate := int64(float64(n) / max(time.Since(start).Seconds(), every.Seconds()))
+		fmt.Fprintf(t.err, "\r\x1b[K%s of %s, %s/s  %.50s", drive.Size(n), drive.Size(total), drive.Size(rate), path.Base(file))
+	}, func() { fmt.Fprint(t.err, "\r\x1b[K") }
+}
+
+func (t tool) readBack(ctx context.Context, root string) error {
+	start := time.Now()
+	show, done := t.progress()
+	r, err := drive.Verify(ctx, root, show)
+	done()
+	if err != nil {
+		return err
+	}
+	for _, b := range r.Bad {
+		fmt.Fprintln(t.err, b)
+	}
+	if len(r.Bad) > 0 {
+		return errors.Newf("%d of %d files on %s are wrong; export again to repair them", len(r.Bad), r.Files, root)
+	}
+	fmt.Fprintf(t.out, "%s: %d files (%s) read back, all correct (%s)\n", root, r.Files, drive.Size(r.Bytes), time.Since(start).Round(time.Second/10))
+	return nil
 }
 
 func (t tool) verify() cli.Command {
@@ -93,11 +181,11 @@ Nothing is changed. It takes about as long as reading the whole drive.`,
 		Flags:   cli.NewFlags("verify"),
 		MaxArgs: 1,
 		MinArgs: 1,
-		Run: func(_ context.Context, args []string) error {
+		Run: func(ctx context.Context, args []string) error {
 			if err := isFolder(args[0]); err != nil {
 				return err
 			}
-			return errors.Wrap(errUnfinished, "verify")
+			return t.readBack(ctx, args[0])
 		},
 		Summary: "Check a drive that was exported before",
 	}

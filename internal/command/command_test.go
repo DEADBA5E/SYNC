@@ -9,11 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func run(t *testing.T, args ...string) (code int, stderr string) {
+func output(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, err bytes.Buffer
 	code = New(&out, &err).Run(t.Context(), args, &out, &err)
-	return code, err.String()
+	return code, out.String(), err.String()
 }
 
 func TestUsage(t *testing.T) {
@@ -38,7 +38,7 @@ func TestUsage(t *testing.T) {
 			{args: []string{"verify", file}, code: 1, name: "verify a file", want: "is not a folder"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				code, stderr := run(t, tc.args...)
+				code, _, stderr := output(t, tc.args...)
 				require.Equal(t, tc.code, code)
 				require.Contains(t, stderr, tc.want)
 			})
