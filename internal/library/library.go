@@ -163,7 +163,7 @@ func (l *loader) index(ctx context.Context, q *cdb.Queries) error {
 	for _, c := range cues {
 		l.cues[c.AnalysisUuid] = append(l.cues[c.AnalysisUuid], c)
 	}
-	files, err := l.db.QueryContext(ctx, `SELECT analysis_uuid, kind, coalesce(sha256, ''), length(data) FROM analysis_files WHERE length(data) > 0 ORDER BY analysis_uuid, kind`)
+	files, err := l.db.QueryContext(ctx, `SELECT f.analysis_uuid, f.kind, coalesce(f.sha256, ''), length(f.data), CASE WHEN coalesce(f.sha256, '') = '' THEN f.data END, v.entries FROM analysis_files f LEFT JOIN vbr_info v ON v.analysis_uuid = f.analysis_uuid AND f.kind = 'DAT' WHERE length(f.data) > 0 ORDER BY f.analysis_uuid, f.kind`)
 	if err != nil {
 		return err
 	}
@@ -171,8 +171,15 @@ func (l *loader) index(ctx context.Context, q *cdb.Queries) error {
 	for files.Next() {
 		var analysis string
 		var f analysisFile
-		if err := files.Scan(&analysis, &f.kind, &f.sha, &f.size); err != nil {
+		var unsummed, vbr sql.RawBytes
+		if err := files.Scan(&analysis, &f.kind, &f.sha, &f.size, &unsummed, &vbr); err != nil {
 			return err
+		}
+		if f.sha == "" {
+			f.sha = digest(string(unsummed))
+		}
+		if len(vbr) > 0 {
+			f.sha = digest(f.sha, string(vbr))
 		}
 		if slices.Contains(anlz.Exts, f.kind) {
 			l.files[analysis] = append(l.files[analysis], f)

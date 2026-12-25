@@ -113,6 +113,28 @@ func TestExport(t *testing.T) {
 			})
 		}
 	})
+	t.Run("analysis changed", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("writes a drive six times")
+		}
+		t.Parallel()
+		r := newRig(t)
+		r.change(`UPDATE analysis_files SET sha256 = NULL`)
+		r.export()
+		require.Contains(t, r.export(), "0 files to write")
+		r.change(`INSERT INTO vbr_info (analysis_uuid, entries) SELECT min(uuid), x'0102030405' FROM analyses`)
+		require.Contains(t, r.export(), "1 files to write")
+		r.change(`UPDATE vbr_info SET entries = x'0102030406'`)
+		require.Contains(t, r.export(), "1 files to write")
+		var uuid string
+		var data []byte
+		require.NoError(t, r.db.QueryRow(`SELECT analysis_uuid, data FROM analysis_files WHERE kind = '2EX' LIMIT 1`).Scan(&uuid, &data))
+		data[len(data)-1]++
+		_, err := r.db.Exec(`UPDATE analysis_files SET data = ? WHERE kind = '2EX' AND analysis_uuid = ?`, data, uuid)
+		require.NoError(t, err)
+		require.Contains(t, r.export(), "1 files to write")
+		require.Contains(t, r.export("-verify"), "0 files to write")
+	})
 	t.Run("playlist", func(t *testing.T) {
 		t.Parallel()
 		r := newRig(t)

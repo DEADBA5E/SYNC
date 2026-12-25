@@ -18,6 +18,7 @@ github.com/DEADBA5E/SYNC/anlz_test
       EXT
 github.com/DEADBA5E/SYNC/internal/command
   TestExport
+    analysis changed [slow]
     drive pulled out
     one database
     only a plan
