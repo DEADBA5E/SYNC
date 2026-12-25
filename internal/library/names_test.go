@@ -23,6 +23,8 @@ func TestNamer(t *testing.T) {
 			{in: []string{"CON/com4.txt/aux.mp3"}, name: "reserved", want: []string{"Contents/_CON/_com4.txt/_aux.mp3"}},
 			{in: []string{"../../etc/x.mp3"}, name: "outside", want: []string{"Contents/etc/x.mp3"}},
 			{in: []string{long + ".mp3"}, name: "long name", want: []string{"Contents/" + strings.Repeat("é", 43) + "~" + short(long)[:8] + ".mp3"}},
+			{in: []string{`A/one.m?3`, "A/two.mp3 ", "A/three."}, name: "extension not allowed on FAT", want: []string{"Contents/A/one.m_3", "Contents/A/two.mp3", "Contents/A/three"}},
+			{in: []string{"A/one." + long}, name: "long extension", want: []string{"Contents/A/one." + strings.Repeat("é", 43) + "~" + short("one." + long)[:8]}},
 			{in: []string{strings.Repeat("folder/", 40) + "x.mp3"}, name: "deep", want: []string{"Contents/Long names/" + short(strings.Repeat("folder/", 40)+"x.mp3") + ".mp3"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

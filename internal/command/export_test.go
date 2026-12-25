@@ -22,13 +22,13 @@ type rig struct {
 	db    *sql.DB
 	drive string
 	music string
-	t     *testing.T
+	t     testing.TB
 }
 
-func newRig(t *testing.T) rig {
+func newRig(t testing.TB, more ...string) rig {
 	t.Helper()
 	r := rig{drive: t.TempDir(), music: t.TempDir(), t: t}
-	require.NoError(t, fixture.Tracks(r.music, "House/one.wav", "House/two.wav", "Techno/three.wav"))
+	require.NoError(t, fixture.Tracks(r.music, append([]string{"House/one.wav", "House/two.wav", "Techno/three.wav"}, more...)...))
 	r.write(filepath.Join(r.music, "Set.m3u8"), "Techno/three.wav\nHouse/one.wav\n")
 	db, err := fixture.Library(t.Context(), r.music)
 	require.NoError(t, err)
@@ -558,6 +558,31 @@ func TestStop(t *testing.T) {
 		require.NoDirExists(t, r.on("PIONEER/.deadsync"))
 		r.export("-verify")
 		require.Len(t, r.paths(), 5)
+	})
+	t.Run("pulled out with half a file", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true})
+		require.NoError(t, err)
+		pulled := filepath.Join(t.TempDir(), filepath.Base(r.drive))
+		var half []string
+		require.NoError(t, p.Run(t.Context(), func(int64, int64, string) {
+			if half != nil {
+				return
+			}
+			require.NoError(t, os.CopyFS(pulled, os.DirFS(r.drive)))
+			half, err = filepath.Glob(filepath.Join(pulled, "Contents/*/*.wav"))
+			require.NoError(t, err)
+			require.NotEmpty(t, half)
+			for _, f := range half {
+				require.NoError(t, os.Truncate(f, 10))
+			}
+		}))
+		r.drive = pulled
+		r.export()
+		code, _, stderr := output(t, "verify", r.drive)
+		require.Zero(t, code, stderr)
+		require.Len(t, r.paths(), 3)
 	})
 }
 

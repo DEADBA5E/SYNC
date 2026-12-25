@@ -15,6 +15,7 @@ import (
 
 const (
 	contents = "Contents"
+	maxExt   = 16
 	maxPart  = 100
 	maxPath  = 230
 )
@@ -38,8 +39,8 @@ func (n *namer) name(rel string) string {
 	for i, p := range parts[:len(parts)-1] {
 		parts[i] = part(p, "")
 	}
-	ext := path.Ext(parts[len(parts)-1])
-	base := part(strings.TrimSuffix(parts[len(parts)-1], ext), ext)
+	base, ext := split(parts[len(parts)-1])
+	base = part(base, ext)
 	if full := path.Join(contents, path.Join(parts[:len(parts)-1]...), base+ext); len(full) > maxPath {
 		parts, base = []string{"Long names", ""}, short(rel)
 	}
@@ -75,14 +76,27 @@ func short(s string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func part(s, ext string) string {
-	s = strings.Map(func(r rune) rune {
+func allowed(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || strings.ContainsRune(`<>:"/\|?*`, r) || r == utf8.RuneError {
 			return '_'
 		}
 		return r
-	}, norm.NFC.String(s))
-	s = strings.TrimSpace(s)
+	}, norm.NFC.String(s)))
+}
+
+// ! split takes a long extension for a part of the name, since it can only be a dot in a title.
+func split(name string) (base, ext string) {
+	raw := path.Ext(name)
+	ext = strings.TrimRight(allowed(raw), ". ")
+	if len(ext) > maxExt {
+		return name, ""
+	}
+	return strings.TrimSuffix(name, raw), ext
+}
+
+func part(s, ext string) string {
+	s = allowed(s)
 	if ext == "" {
 		s = strings.TrimRight(s, ". ")
 	}

@@ -1,7 +1,9 @@
 package command
 
 import (
+	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -24,10 +26,7 @@ func TestCompanions(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				r := newRig(t)
-				image := filepath.Join(t.TempDir(), "usb.dmg")
-				hdiutil(t, "create", "-size", "100m", "-fs", tc.format, "-layout", "MBRSPUD", "-volname", "TEST", image)
-				hdiutil(t, "attach", image, "-nobrowse", "-mountpoint", r.drive)
-				t.Cleanup(func() { hdiutil(t, "detach", "-force", r.drive) })
+				format(t, tc.format, r.drive)
 				r.export("-verify")
 				require.Empty(t, companions(t, r.drive))
 				require.NoError(t, fixture.Tracks(r.music, "New/four.wav"))
@@ -41,7 +40,33 @@ func TestCompanions(t *testing.T) {
 	})
 }
 
-func hdiutil(t *testing.T, args ...string) {
+// ! BenchmarkExport writes new drives, on a disk image so that macOS's own FAT driver is part of it.
+func BenchmarkExport(b *testing.B) {
+	const tracks = 200
+	var more []string
+	for i := range tracks {
+		more = append(more, fmt.Sprintf("Album %d/%d.wav", i/10, i))
+	}
+	r := newRig(b, more...)
+	format(b, "MS-DOS FAT32", r.drive)
+	top := r.drive
+	for i := 0; b.Loop(); i++ {
+		r.drive = filepath.Join(top, fmt.Sprint(i))
+		require.NoError(b, os.Mkdir(r.drive, 0o755))
+		r.export()
+	}
+}
+
+// ! format mounts a new, empty drive on a folder.
+func format(t testing.TB, system, folder string) {
+	t.Helper()
+	image := filepath.Join(t.TempDir(), "usb.dmg")
+	hdiutil(t, "create", "-size", "1g", "-type", "SPARSE", "-fs", system, "-layout", "MBRSPUD", "-volname", "TEST", image)
+	hdiutil(t, "attach", image+".sparseimage", "-nobrowse", "-mountpoint", folder)
+	t.Cleanup(func() { hdiutil(t, "detach", "-force", folder) })
+}
+
+func hdiutil(t testing.TB, args ...string) {
 	t.Helper()
 	out, err := exec.Command("hdiutil", args...).CombinedOutput()
 	require.NoError(t, err, string(out))

@@ -313,8 +313,24 @@ func open(ctx context.Context, f library.File) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(b)), err
 }
 
-// ! place writes a file beside the drive's others and then swaps it in, so no name ever holds half a file.
+// ! place writes a new file where it belongs, since the receipt has it as unfinished and no database on the drive lists
+// ! it yet. One that replaces another is written beside it and then swapped in, which takes nearly twice as long.
 func (r *runner) place(ctx context.Context, in io.Reader, file, staging string, buf []byte, copied func(int64)) (sum string, n int64, err error) {
+	dst := local(r.plan.root, file)
+	if err := makeDir(filepath.Dir(dst)); err != nil {
+		return "", 0, errors.Wrap(err, "drive")
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err == nil {
+		sum, n, err = fill(ctx, in, out, file, buf, copied)
+		if err != nil {
+			return "", 0, errors.CombineErrors(err, os.Remove(dst))
+		}
+		return sum, n, nil
+	}
+	if !errors.Is(err, fs.ErrExist) {
+		return "", 0, errors.Wrap(err, "drive")
+	}
 	sum, n, err = r.stage(ctx, in, file, staging, buf, copied)
 	if err != nil {
 		return "", 0, err
@@ -339,6 +355,10 @@ func (r *runner) stage(ctx context.Context, in io.Reader, file, staging string, 
 	if err != nil {
 		return "", 0, errors.Wrap(err, "drive")
 	}
+	return fill(ctx, in, out, file, buf, copied)
+}
+
+func fill(ctx context.Context, in io.Reader, out *os.File, file string, buf []byte, copied func(int64)) (sum string, n int64, err error) {
 	uncached(out)
 	h := sha256.New()
 	for err == nil {
@@ -362,7 +382,7 @@ func (r *runner) stage(ctx context.Context, in io.Reader, file, staging string, 
 	if err := errors.CombineErrors(err, out.Close()); err != nil {
 		return "", 0, errors.Wrapf(err, "%s", file)
 	}
-	dropCompanion(tmp)
+	dropCompanion(out.Name())
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 

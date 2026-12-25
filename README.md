@@ -57,6 +57,12 @@ SYNC_EMULATOR=~/src/cdj-nxs2-qemu god test
 
 Add `SYNC_SCREENS=DIR` to keep each player's screen.
 
+On a Mac, this times new exports to a FAT32 disk image:
+
+```sh
+go test ./internal/command -run '^$' -bench Export
+```
+
 ## License
 
 [MIT](LICENSE)

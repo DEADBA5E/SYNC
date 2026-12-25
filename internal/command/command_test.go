@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func output(t *testing.T, args ...string) (code int, stdout, stderr string) {
+func output(t testing.TB, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, err bytes.Buffer
 	code = New(&out, &err).Run(t.Context(), args, &out, &err)

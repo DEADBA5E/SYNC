@@ -64,6 +64,7 @@ github.com/DEADBA5E/SYNC/internal/command
       too small
   TestStop
     keeps the old library [slow]
+    pulled out with half a file
   TestUsage
     rejects
       drive is a file
@@ -88,8 +89,10 @@ github.com/DEADBA5E/SYNC/internal/library
     analysis
     name
       deep
+      extension not allowed on FAT
       from another drive
       kept
+      long extension
       long name
       not allowed on FAT
       only accents differ
