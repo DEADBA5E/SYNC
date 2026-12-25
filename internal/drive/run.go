@@ -45,18 +45,28 @@ type runner struct {
 }
 
 // ! Run brings the drive up to date. The databases go last, so until then the drive keeps its old library,
-// ! and a stopped run picks up where it was.
-func (p Plan) Run(ctx context.Context, progress Progress) (err error) {
+// ! and a stopped run picks up where it was. The staging folder is there for as long as the receipt may be wrong
+// ! about what is on the drive, so a plan doesn't trust the receipt of a drive that was pulled out.
+func (p Plan) Run(ctx context.Context, progress Progress) error {
 	if p.Empty() {
 		return nil
 	}
 	r := &runner{known: p.old.folded(), manifest: manifest{Files: maps.Clone(p.old.Files), Version: manifestVersion}, plan: p, progress: progress, saved: time.Now(), total: p.Bytes()}
-	defer func() {
-		err = errors.CombineErrors(err, errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive"))
-	}()
 	if err := r.build(ctx); err != nil {
 		return err
 	}
+	if err := errors.CombineErrors(os.MkdirAll(local(p.root, stagingPath), 0o755), syncDrive(p.root)); err != nil {
+		return errors.Wrap(err, "drive")
+	}
+	err := r.apply(ctx)
+	if saving := errors.CombineErrors(r.save(), syncDrive(p.root)); saving != nil {
+		return errors.CombineErrors(err, saving)
+	}
+	return errors.CombineErrors(err, errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive"))
+}
+
+func (r *runner) apply(ctx context.Context) error {
+	p := r.plan
 	if err := r.makeRoom(); err != nil {
 		return err
 	}
@@ -78,17 +88,17 @@ func (p Plan) Run(ctx context.Context, progress Progress) (err error) {
 		return err
 	}
 	if err := r.copyAll(ctx); err != nil {
-		return errors.CombineErrors(err, r.save())
+		return err
 	}
 	if err := r.publish(ctx); err != nil {
-		return errors.CombineErrors(err, r.save())
+		return err
 	}
 	for _, f := range p.Delete {
 		if err := r.remove(f); err != nil {
-			return errors.CombineErrors(err, r.save())
+			return err
 		}
 	}
-	return r.save()
+	return nil
 }
 
 func (r *runner) expect(file string) {
@@ -123,7 +133,7 @@ func (r *runner) makeRoom() error {
 	}
 	blocks := func(n int64) int64 { return (n + block - 1) / block * block }
 	const spare = 4 << 20
-	need := int64(spare) + r.folders()*block
+	need := int64(spare) + r.folders()*block + 2*blocks(r.receipt())
 	for _, f := range r.plan.Copy {
 		need += blocks(f.Size)
 	}
@@ -153,6 +163,15 @@ func (r *runner) makeRoom() error {
 		}
 	}
 	return nil
+}
+
+// ! receipt is about how long the list of files gets.
+func (r *runner) receipt() (n int64) {
+	const line = 180
+	for _, f := range r.plan.export.Files {
+		n += int64(len(f.Path)) + line
+	}
+	return n
 }
 
 // ! folders counts the folders that have to be made, which take a block each.

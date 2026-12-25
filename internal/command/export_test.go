@@ -148,6 +148,16 @@ func TestExport(t *testing.T) {
 		require.Contains(t, r.export(), "0 files to write")
 		require.Contains(t, r.export("-verify"), "1 files to write")
 	})
+	t.Run("drive pulled out", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		require.NoError(t, os.Remove(r.on("Contents/House/one.wav")))
+		require.NoError(t, os.Mkdir(r.on("PIONEER/.deadsync"), 0o755))
+		require.Contains(t, r.export(), "1 files to write")
+		require.NoDirExists(t, r.on("PIONEER/.deadsync"))
+		require.Len(t, r.paths(), 3)
+	})
 	t.Run("only a plan", func(t *testing.T) {
 		t.Parallel()
 		r := newRig(t)
@@ -426,7 +436,7 @@ func TestRoom(t *testing.T) {
 			name string
 			want string
 		}{
-			{free: spare + 2<<20, name: "fits beside the old files"},
+			{free: spare + 3<<20, name: "fits beside the old files"},
 			{free: spare + 700<<10, gone: true, name: "fits in their place"},
 			{free: spare, name: "too small", want: "is too small"},
 		} {
@@ -441,6 +451,7 @@ func TestRoom(t *testing.T) {
 				require.NoError(t, err)
 				early := false
 				err = p.Run(t.Context(), func(int64, int64, string) {
+					require.DirExists(t, r.on("PIONEER/.deadsync"))
 					if _, err := os.Stat(r.on("Contents/House/one.wav")); err != nil {
 						early = true
 					}
@@ -455,6 +466,17 @@ func TestRoom(t *testing.T) {
 				require.Len(t, r.paths(), 3)
 			})
 		}
+	})
+	t.Run("forced but too small", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.write(r.on(onelib.LibraryPath), "mine")
+		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{Force: true, OneLibrary: true, PDB: true, Space: func(string) (int64, int64, error) { return 0, block, nil }})
+		require.NoError(t, err)
+		require.ErrorContains(t, p.Run(t.Context(), nil), "is too small")
+		code, _, stderr := output(t, "export", "-o", r.drive, r.music)
+		require.Equal(t, 1, code)
+		require.Contains(t, stderr, "a library that deadsync didn't write")
 	})
 	t.Run("after a stop", func(t *testing.T) {
 		t.Parallel()

@@ -79,7 +79,7 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 	p.old = old
 	known := old.folded()
 	var onDrive map[string]int64
-	if found && !o.Force && !o.Thorough {
+	if found && !o.Force && !o.Thorough && !unfinished(root) {
 		onDrive, err = p.trust(ctx, known)
 	} else {
 		onDrive, err = list(ctx, root)
@@ -88,11 +88,13 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 		return Plan{}, err
 	}
 	p.onDrive = onDrive
-	if !found {
-		for _, db := range databases {
-			if _, ok := onDrive[library.Fold(db)]; ok && !o.Force {
-				return Plan{}, errors.Newf("%s has a library that deadsync didn't write; replace it with -force", root)
-			}
+	for _, db := range databases {
+		_, there := onDrive[library.Fold(db)]
+		_, ours := old.Files[db]
+		// ! the My Tags of a library that was replaced stay as they were, so they aren't in the receipt
+		ours = ours || found && db == pdb.ExtPath
+		if there && !ours && !o.Force {
+			return Plan{}, errors.Newf("%s has a library that deadsync didn't write; replace it with -force", root)
 		}
 	}
 	wanted := map[string]bool{}
@@ -158,6 +160,11 @@ func (p *Plan) databases(onDrive map[string]int64, wanted map[string]bool, o Opt
 		wanted[library.Fold(pdb.ExtPath)] = true
 	}
 	return nil
+}
+
+func unfinished(root string) bool {
+	_, err := os.Stat(local(root, stagingPath))
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // ! trust takes the last export's word for the files that stay as they are, and only looks at the others. On a
