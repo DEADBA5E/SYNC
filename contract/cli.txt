@@ -1,0 +1,34 @@
+$ deadsync -h
+deadsync writes a DJ library to a USB drive or SD card that Pioneer players read.
+
+Usage: deadsync COMMAND [flags] [SRC]
+
+  export  Bring a drive up to date with a library
+  verify  Check a drive that was exported before
+
+SRC is a music folder or a .cdb library (default: the current folder).
+
+Run "deadsync COMMAND -h" for a command's flags.
+Exit codes: 0 success, 1 failed, 2 wrong usage.
+
+$ deadsync export -h
+Usage: deadsync export [flags] [SRC]
+
+Bring a drive up to date with a library: its tracks, playlists, cues, beat grids,
+waveforms and artwork. Only what changed is written.
+
+The databases are replaced last, so a drive whose export was stopped still has its old
+library. With -verify the drive is ready to play before the check starts.
+
+  -force        replace a library on the drive that deadsync didn't write
+  -format NAME  databases to write: pdb, onelibrary or both; newer players
+                ignore the pdb when both are there (default both)
+  -n            show what would change, without writing anything
+  -o DRIVE      folder the drive is mounted on, such as /Volumes/USB
+  -verify       afterwards, read everything back and compare it with the source
+
+$ deadsync verify -h
+Usage: deadsync verify DRIVE
+
+Read everything deadsync wrote to a drive back and compare it with what was written.
+Nothing is changed. It takes about as long as reading the whole drive.
