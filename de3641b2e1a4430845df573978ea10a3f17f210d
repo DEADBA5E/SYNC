@@ -1,0 +1,18 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "dc3ef248a95f1154d51972b94b206b91a32a8cfa",
+  "cost_usd": 0.2703773,
+  "findings": [
+    {
+      "file": "internal/command/command_test.go",
+      "line": 29,
+      "message": "Every case is a rejection that stops before the end of the command, so neither the export path that opens and closes a real library nor verify on an existing folder is tested. The commit's stated outcome, stopping with \"not implemented yet\" and exit code 1, could break (for example, exit 0 or a failing library open) without a test noticing. Add one case for each command with valid arguments.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Scaffolds the deadsync CLI (export and verify check their arguments, then stop with \"not implemented yet\") plus the god hooks, CI and contract files. It writes nothing to the drive itself and looks safe. The CDB cli/source module could not be read here, so its behavior was not checked.",
+  "tree": "de3641b2e1a4430845df573978ea10a3f17f210d",
+  "version": 1
+}
