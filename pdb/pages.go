@@ -2,7 +2,6 @@ package pdb
 
 import (
 	"slices"
-	"unicode/utf16"
 
 	"github.com/cockroachdb/errors"
 )
@@ -23,11 +22,11 @@ const (
 
 var (
 	sequences = map[int]uint32{
-		tracks: 21, genres: 16, artists: 15, albums: 17, keys: 18, colors: 2, artwork: 20, columns: 3, sortMenu: 4, trackMenu: 5, history: 19,
+		tracks: 21, genres: 16, artists: 15, albums: 17, keys: 18, colors: 2, histories: 24, historyEntries: 25, artwork: 20, columns: 3, sortMenu: 4, trackMenu: 5, info: 19,
 	}
 
 	// ! unsorted: the order in which rekordbox sets aside each table's next page
-	spares = []int{history, colors, columns, sortMenu, trackMenu, artists, genres, albums, keys, tracks, artwork, playlistTree, playlistEntries}
+	spares = []int{info, colors, columns, sortMenu, trackMenu, artists, genres, albums, keys, tracks, artwork, playlistTree, playlistEntries}
 )
 
 type page struct {
@@ -54,7 +53,7 @@ func assemble(tables [][][]byte) ([]byte, error) {
 	next := uint32(1)
 	add := func(table int, rows [][]byte) *page {
 		p := &page{index: next, rows: rows, seq: 1, table: table}
-		if seq, ok := sequences[table]; ok && (len(rows) > 0 || table == tracks || table == history) {
+		if seq, ok := sequences[table]; ok && (len(rows) > 0 || table == tracks || table == info) {
 			p.seq = seq
 		}
 		next++
@@ -96,7 +95,11 @@ func assemble(tables [][][]byte) ([]byte, error) {
 	le.PutUint32(out[8:], uint32(len(tables)))
 	le.PutUint32(out[12:], next)
 	le.PutUint32(out[16:], 5)
-	le.PutUint32(out[20:], sequences[tracks]+2)
+	newest := sequences[tracks]
+	for _, p := range pages {
+		newest = max(newest, p.seq)
+	}
+	le.PutUint32(out[20:], newest+2)
 	for table, s := range spans {
 		copy(out[28+16*table:], numbers(uint32(table), s.spare, s.first, s.last))
 	}
@@ -118,7 +121,7 @@ func chunk(table int, rows [][]byte) ([][][]byte, error) {
 			n += len(out[len(out)-1])
 		}
 		full := used+len(r)+2*n+groupTail*((n+groupRows-1)/groupRows) > heapSize
-		if len(out) == 0 || full || table == tracks || table == history {
+		if len(out) == 0 || full || table == tracks || table == info {
 			out, used = append(out, nil), 0
 		}
 		out[len(out)-1] = append(out[len(out)-1], r)
@@ -138,7 +141,7 @@ func (p *page) write(b []byte) {
 	}
 	var slots []slot
 	flags := byte(flagData)
-	if p.table == tracks || p.table == history {
+	if p.table == tracks || p.table == info {
 		slots, flags = append(slots, slot{data: deleted(p.table, p.rows[0])}), flagRewritten
 	}
 	for _, r := range p.rows {
@@ -186,7 +189,7 @@ func (p *page) writeIndex(b []byte) {
 	const filler, recent = 0x1ffffff8, 0x1fff
 	b[0x1b] = flagIndex
 	leads := p.next
-	special := p.table == tracks || p.table == history
+	special := p.table == tracks || p.table == info
 	heap := b[headerSize:]
 	for at := 0; at+4 <= len(heap)-20; at += 4 {
 		le.PutUint32(heap[at:], filler)
@@ -205,83 +208,8 @@ func (p *page) writeIndex(b []byte) {
 	le.PutUint16(b[0x22:], 0)
 	le.PutUint16(b[0x26:], 1)
 	entry := uint32(0x13)
-	if p.table == history {
+	if p.table == info {
 		entry = 0x143
 	}
 	copy(heap[16:], numbers(0x1fff0001, entry))
-}
-
-// ! Files lists the audio, analysis and artwork files that a database's tracks need, as paths on the drive.
-func Files(b []byte) ([]string, error) {
-	if len(b) < pageSize || le.Uint32(b[4:]) != pageSize || len(b)%pageSize != 0 {
-		return nil, errors.New("pdb: not an export.pdb")
-	}
-	var out []string
-	for at := pageSize; at < len(b); at += pageSize {
-		p := b[at : at+pageSize]
-		table := int(le.Uint32(p[8:]))
-		if p[0x1b]&0x40 != 0 || table != tracks && table != artwork {
-			continue
-		}
-		slots := int(le.Uint16(p[0x18:])) & 0x1fff
-		if headerSize+(slots+groupRows-1)/groupRows*groupSize > pageSize {
-			return nil, errors.Newf("pdb: page %d has %d rows", at/pageSize, slots)
-		}
-		for i := range slots {
-			end := pageSize - i/groupRows*groupSize
-			if le.Uint16(p[end-4:])&(1<<(i%groupRows)) == 0 {
-				continue
-			}
-			row := headerSize + int(le.Uint16(p[end-6-2*(i%groupRows):]))
-			var strs []int
-			if table == artwork {
-				strs = []int{row + 4}
-			} else if row+trackFixed <= pageSize {
-				strs = []int{row + int(le.Uint16(p[row+stringsAt+2*strFilePath:])), row + int(le.Uint16(p[row+stringsAt+2*strAnalysis:]))}
-			}
-			if len(strs) == 0 {
-				return nil, errors.Newf("pdb: page %d has a broken row", at/pageSize)
-			}
-			for _, pos := range strs {
-				s, err := decode(p, pos)
-				if err != nil {
-					return nil, errors.Wrapf(err, "pdb: page %d", at/pageSize)
-				}
-				if s != "" {
-					out = append(out, s)
-				}
-			}
-		}
-	}
-	return out, nil
-}
-
-func decode(p []byte, at int) (string, error) {
-	broken := errors.Newf("broken string at %d", at)
-	if at < 0 || at+1 > len(p) {
-		return "", broken
-	}
-	if p[at]&1 == 1 {
-		n := int(p[at] >> 1)
-		if n < 1 || at+n > len(p) {
-			return "", broken
-		}
-		return string(p[at+1 : at+n]), nil
-	}
-	if at+4 > len(p) {
-		return "", broken
-	}
-	n := int(le.Uint16(p[at+1:]))
-	if n < 4 || at+n > len(p) {
-		return "", broken
-	}
-	body := p[at+4 : at+n]
-	if p[at] == 0x40 {
-		return string(body), nil
-	}
-	u := make([]uint16, len(body)/2)
-	for i := range u {
-		u[i] = le.Uint16(body[2*i:])
-	}
-	return string(utf16.Decode(u)), nil
 }

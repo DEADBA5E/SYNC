@@ -20,7 +20,7 @@ const (
 )
 
 // ! databases are what rekordbox keeps on a drive. exportExt.pdb holds My Tags for export.pdb.
-var databases = []string{pdb.Path, "PIONEER/rekordbox/exportExt.pdb", onelib.LibraryPath}
+var databases = []string{pdb.Path, pdb.ExtPath, onelib.LibraryPath}
 
 // ! An entry without a key is a file that was about to be written.
 type entry struct {

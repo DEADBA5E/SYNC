@@ -43,7 +43,8 @@ func (t tool) export() cli.Command {
 	check := fl.Bool("verify", false, "afterwards, read everything back and compare it with the source")
 	return cli.Command{
 		About: `Bring a drive up to date with a library: its tracks, playlists, cues, beat grids,
-waveforms and artwork. Only what changed is written.
+waveforms and artwork. Only what changed is written. Play histories and My Tags on the
+drive are kept.
 
 The databases are replaced last, so a drive whose export was stopped still has its old
 library. With -verify the drive is ready to play before the check starts.`,
@@ -101,7 +102,7 @@ func (t tool) write(ctx context.Context, src string, r request) (err error) {
 	if export.Tracks == 0 {
 		return errors.Newf("%s has no tracks to export", found[0].Library)
 	}
-	p, err := drive.NewPlan(ctx, root, export, drive.Options{Force: r.force, OneLibrary: r.format != "pdb", PDB: r.format != "onelibrary"})
+	p, err := drive.NewPlan(ctx, root, export, drive.Options{Force: r.force, OneLibrary: r.format != "pdb", PDB: r.format != "onelibrary", Thorough: r.check})
 	if err != nil {
 		return err
 	}
@@ -115,6 +116,7 @@ func (t tool) write(ctx context.Context, src string, r request) (err error) {
 	if export.Unanalyzed > 0 {
 		fmt.Fprintf(t.out, "%d tracks have no analysis; players will analyze them when loaded\n", export.Unanalyzed)
 	}
+	t.kept(p.Kept())
 	if r.plan {
 		return nil
 	}
@@ -132,6 +134,18 @@ func (t tool) write(ctx context.Context, src string, r request) (err error) {
 		return t.readBack(ctx, r.drive)
 	}
 	return nil
+}
+
+func (t tool) kept(k drive.Kept) {
+	if k.Histories+k.Tags > 0 {
+		fmt.Fprintf(t.out, "%d play histories and %d My Tags are kept\n", k.Histories, k.Tags)
+	}
+	if k.Plays > 0 {
+		fmt.Fprintf(t.out, "%d plays of tracks that are no longer in the library are left out of the histories\n", k.Plays)
+	}
+	for _, db := range k.Lost {
+		fmt.Fprintf(t.err, "%s can't be read, so its play histories and My Tags are lost\n", db)
+	}
 }
 
 // ! progress draws one line that updates itself, and nothing when the output isn't a terminal.
@@ -160,11 +174,11 @@ func (t tool) readBack(ctx context.Context, root string) error {
 	show, done := t.progress()
 	r, err := drive.Verify(ctx, root, show)
 	done()
-	if err != nil {
-		return err
-	}
 	for _, b := range r.Bad {
 		fmt.Fprintln(t.err, b)
+	}
+	if err != nil {
+		return err
 	}
 	if len(r.Bad) > 0 {
 		return errors.Newf("%d of %d files on %s are wrong; export again to repair them", len(r.Bad), r.Files, root)
@@ -176,7 +190,7 @@ func (t tool) readBack(ctx context.Context, root string) error {
 func (t tool) verify() cli.Command {
 	return cli.Command{
 		About: `Read everything deadsync wrote to a drive back and compare it with what was written.
-Nothing is changed. It takes about as long as reading the whole drive.`,
+Only the list of what to repair changes. It takes about as long as reading the whole drive.`,
 		Args:    "DRIVE",
 		Flags:   cli.NewFlags("verify"),
 		MaxArgs: 1,

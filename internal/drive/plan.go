@@ -21,10 +21,17 @@ const (
 	stagingPath = "PIONEER/.deadsync"
 )
 
+// ! Space says how many bytes are free on the drive that a folder is on, and in what steps files use them.
+type Space func(root string) (free, block int64, err error)
+
+// ! Options choose what a plan does. A thorough one looks at every file on the drive instead of trusting
+// ! the list that the last export left there. Space replaces what the system says.
 type Options struct {
 	Force      bool
 	OneLibrary bool
 	PDB        bool
+	Space      Space
+	Thorough   bool
 }
 
 type Move struct {
@@ -40,9 +47,12 @@ type Plan struct {
 	Publish []string
 	Same    int
 	export  library.Export
+	keeper  *keeper
 	key     string
 	old     manifest
+	onDrive map[string]int64
 	root    string
+	space   Space
 }
 
 func (p Plan) Empty() bool { return len(p.Copy)+len(p.Delete)+len(p.Moves)+len(p.Publish) == 0 }
@@ -55,7 +65,10 @@ func (p Plan) Bytes() (n int64) {
 }
 
 func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Plan, error) {
-	p := Plan{export: e, root: root}
+	p := Plan{export: e, root: root, space: space}
+	if o.Space != nil {
+		p.space = o.Space
+	}
 	old, found, err := readManifest(root)
 	if err != nil {
 		if !o.Force {
@@ -64,10 +77,17 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 		old = manifest{Files: map[string]entry{}, Version: manifestVersion}
 	}
 	p.old = old
-	onDrive, err := list(ctx, root)
+	known := old.folded()
+	var onDrive map[string]int64
+	if found && !o.Force && !o.Thorough {
+		onDrive, err = p.trust(ctx, known)
+	} else {
+		onDrive, err = list(ctx, root)
+	}
 	if err != nil {
 		return Plan{}, err
 	}
+	p.onDrive = onDrive
 	if !found {
 		for _, db := range databases {
 			if _, ok := onDrive[library.Fold(db)]; ok && !o.Force {
@@ -75,7 +95,7 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 			}
 		}
 	}
-	known, wanted := old.folded(), map[string]bool{}
+	wanted := map[string]bool{}
 	var foreign []string
 	for _, f := range e.Files {
 		id := library.Fold(f.Path)
@@ -108,6 +128,9 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 		}
 	}
 	p.move(onDrive)
+	if err := p.keep(ctx, o.Force); err != nil {
+		return Plan{}, err
+	}
 	slices.Sort(p.Delete)
 	slices.SortStableFunc(p.Copy, func(a, b library.File) int { return strings.Compare(a.Path, b.Path) })
 	return p, nil
@@ -131,7 +154,43 @@ func (p *Plan) databases(onDrive map[string]int64, wanted map[string]bool, o Opt
 			p.Publish = append(p.Publish, db.path)
 		}
 	}
+	if _, there := onDrive[library.Fold(pdb.ExtPath)]; there && o.PDB {
+		wanted[library.Fold(pdb.ExtPath)] = true
+	}
 	return nil
+}
+
+// ! trust takes the last export's word for the files that stay as they are, and only looks at the others. On a
+// ! slow drive with a big library, looking at every file takes longer than the rest of an export.
+func (p Plan) trust(ctx context.Context, known map[string]string) (map[string]int64, error) {
+	out := map[string]int64{}
+	look := slices.Clone(databases)
+	keep := map[string]bool{}
+	for _, f := range p.export.Files {
+		id := library.Fold(f.Path)
+		if was := p.old.Files[known[id]]; was.Key == f.Key {
+			out[id], keep[id] = was.Size, true
+		} else {
+			look = append(look, f.Path)
+		}
+	}
+	for id, f := range known {
+		if !keep[id] {
+			look = append(look, f)
+		}
+	}
+	for _, f := range look {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		st, err := os.Stat(local(p.root, f))
+		if err == nil {
+			out[library.Fold(f)] = st.Size()
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.Wrap(err, "drive")
+		}
+	}
+	return out, nil
 }
 
 // ! move finds the copies that are already on the drive under the name they had before their folder was renamed.
@@ -201,6 +260,9 @@ func (p Plan) List() []string {
 	}
 	for _, f := range p.Publish {
 		out = append(out, "~ "+f)
+	}
+	if p.keeper.tags != nil {
+		out = append(out, "~ "+pdb.ExtPath)
 	}
 	for _, f := range p.Delete {
 		out = append(out, "- "+f)

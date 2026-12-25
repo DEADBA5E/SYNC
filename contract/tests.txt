@@ -26,10 +26,18 @@ github.com/DEADBA5E/SYNC/internal/command
       another file
       another library
       damaged list
+    trusts the last export
     writes [slow]
       cue
       lost on the drive
       nothing new
+      removed track
+      renamed folder
+      tag
+  TestKeep
+    unless it can't be read
+    what players added [slow]
+      another program's library
       removed track
       renamed folder
       tag
@@ -38,6 +46,12 @@ github.com/DEADBA5E/SYNC/internal/command
       OneLibrary on CDJ-3000 3.64
       OneLibrary on OMNIS-DUO 1.23
       PDB on CDJ-3000 3.22
+  TestRoom
+    after a stop
+    on a full drive [slow]
+      fits beside the old files
+      fits in their place
+      too small
   TestStop
     keeps the old library
   TestUsage
@@ -74,13 +88,18 @@ github.com/DEADBA5E/SYNC/internal/library
       reserved
 github.com/DEADBA5E/SYNC/pdb_test
   TestBuild
+    histories
     long title
+    no room for a comment
     rows
       many
       none
       one
-  TestFiles
+  TestRead
     rejects
       cut short
       empty
       noise
+  TestRetag
+    follows tracks
+    rejects other files

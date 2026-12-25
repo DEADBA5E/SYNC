@@ -10,12 +10,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DEADBA5E/CDB/onelib"
 	"github.com/cockroachdb/errors"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/DEADBA5E/SYNC/internal/library"
-	"github.com/DEADBA5E/SYNC/pdb"
 )
 
 const readers = 2
@@ -87,7 +85,7 @@ func Verify(ctx context.Context, root string, progress Progress) (Report, error)
 	if !broken {
 		return report, nil
 	}
-	return report, errors.CombineErrors(m.write(root), errors.Wrap(os.RemoveAll(local(root, stagingPath)), "drive"))
+	return report, errors.Wrap(errors.CombineErrors(m.write(root), os.RemoveAll(local(root, stagingPath))), "the drive can't be marked for repair")
 }
 
 func check(ctx context.Context, root, file string, m manifest) (problem string, n int64, err error) {
@@ -155,22 +153,12 @@ func hashFile(ctx context.Context, file string) (string, int64, error) {
 }
 
 func references(ctx context.Context, file, name string) ([]string, error) {
-	if name == pdb.Path {
-		b, err := os.ReadFile(file)
-		if err != nil {
-			return nil, err
-		}
-		return pdb.Files(b)
-	}
-	t, err := onelib.ReadFile(ctx, file)
+	t, err := tables(ctx, file, name)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for table, cols := range map[string][]string{"content": {"analysisDataFilePath", "path"}, "image": {"path"}} {
-		if t.Tables[table] == nil {
-			return nil, errors.Newf("no table %s", table)
-		}
 		for _, r := range t.Tables[table].Rows {
 			for _, c := range cols {
 				if s, ok := r[c].(string); ok && s != "" {

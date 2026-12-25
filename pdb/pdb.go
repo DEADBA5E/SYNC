@@ -18,7 +18,9 @@ const (
 	colors          = 6
 	columns         = 16
 	genres          = 1
-	history         = 19
+	histories       = 11
+	historyEntries  = 12
+	info            = 19
 	keys            = 5
 	labels          = 4
 	playlistEntries = 8
@@ -32,6 +34,7 @@ const (
 const (
 	maxComment = 1024
 	maxName    = 250
+	maxPath    = 1024
 	stringsAt  = 0x5e
 	trackFixed = 0x88
 )
@@ -139,6 +142,10 @@ func Build(t onelib.Tables) ([]byte, error) {
 	for _, r := range rows("playlist_content") {
 		pages[playlistEntries] = append(pages[playlistEntries], numbers(u32(r["sequenceNo"]), u32(r["content_id"]), u32(r["playlist_id"])))
 	}
+	pages[histories] = named("history", "history_id", "name", 4)
+	for _, r := range rows("history_content") {
+		pages[historyEntries] = append(pages[historyEntries], numbers(u32(r["content_id"]), u32(r["history_id"]), u32(r["sequenceNo"])))
+	}
 	for i, m := range menu {
 		b := le.AppendUint16(nil, uint16(i+1))
 		b = le.AppendUint16(b, m.id)
@@ -154,7 +161,7 @@ func Build(t onelib.Tables) ([]byte, error) {
 		}
 	}
 	for _, r := range rows("property") {
-		pages[history] = [][]byte{media(text(r["deviceName"], maxName), text(r["createdDate"], maxName), len(pages[tracks]))}
+		pages[info] = [][]byte{media(text(r["deviceName"], maxName), text(r["createdDate"], maxName), len(pages[tracks]))}
 	}
 	return assemble(pages)
 }
@@ -200,39 +207,10 @@ func track(r onelib.Row) ([]byte, error) {
 	b[0x56] = analysedBits
 	b[0x58], b[0x59], b[0x5a] = byte(u32(r["color_id"])), byte(u32(r["rating"])), byte(u32(r["fileType"]))
 	le.PutUint16(b[0x5c:], trackStringsV3)
-	strs := make([][]byte, trackStrings)
-	used := len(b)
-	for i := range strs {
-		var s string
-		if i == strAutoload {
-			s = "ON"
-		}
-		strs[i] = encode(s)
+	strs, ok := trackText(r, maxTrack-len(b))
+	if !ok {
+		return nil, errors.Newf("pdb: the path of a track is too long: %s", text(r["path"], maxName))
 	}
-	for i, name := range map[int]string{
-		strAdded: "dateAdded", strReleased: "releaseDate", strMix: "subtitle", strAnalysis: "analysisDataFilePath",
-		strAnalyzed: "dateAdded", strTitle: "title", strFileName: "fileName", strFilePath: "path",
-	} {
-		limit := maxName
-		if i == strFilePath {
-			limit = maxComment
-		}
-		strs[i] = encode(text(r[name], limit))
-	}
-	if isrc := text(r["isrc"], maxName); isrc != "" {
-		strs[strISRC] = framed(0x90, append(append([]byte{3}, isrc...), 0))
-	}
-	for _, s := range strs {
-		used += len(s)
-	}
-	comment := encode(text(r["djComment"], maxComment))
-	for n := maxComment; used+len(comment) > maxTrack; n /= 2 {
-		if n == 0 {
-			return nil, errors.Newf("pdb: the names of track %s are too long", text(r["path"], maxName))
-		}
-		comment = encode(text(r["djComment"], n/2))
-	}
-	strs[strComment] = comment
 	at := len(b)
 	for i, s := range strs {
 		le.PutUint16(b[stringsAt+2*i:], uint16(at))
@@ -240,6 +218,41 @@ func track(r onelib.Row) ([]byte, error) {
 		at += len(s)
 	}
 	return pad(b), nil
+}
+
+// ! trackText shortens the comment, and then the names, until they fit in a page.
+func trackText(r onelib.Row, room int) (strs [][]byte, ok bool) {
+	const minName = 16
+	for comment, name := maxComment, maxName; name >= minName; {
+		strs = make([][]byte, trackStrings)
+		for i := range strs {
+			strs[i] = encode("")
+		}
+		strs[strAutoload] = encode("ON")
+		for i, col := range map[int]string{
+			strAdded: "dateAdded", strReleased: "releaseDate", strMix: "subtitle", strAnalyzed: "dateAdded", strTitle: "title", strFileName: "fileName",
+		} {
+			strs[i] = encode(text(r[col], name))
+		}
+		strs[strAnalysis], strs[strFilePath] = encode(text(r["analysisDataFilePath"], maxPath)), encode(text(r["path"], maxPath))
+		strs[strComment] = encode(text(r["djComment"], comment))
+		if isrc := text(r["isrc"], name); isrc != "" {
+			strs[strISRC] = framed(0x90, append(append([]byte{3}, isrc...), 0))
+		}
+		used := 0
+		for _, s := range strs {
+			used += len(s)
+		}
+		if used <= room {
+			return strs, true
+		}
+		if comment > 0 {
+			comment /= 2
+		} else {
+			name /= 2
+		}
+	}
+	return nil, false
 }
 
 func u32(v any) uint32 {
@@ -256,6 +269,9 @@ func u32(v any) uint32 {
 
 func text(v any, limit int) string {
 	s, _ := v.(string)
+	if limit <= 0 {
+		return ""
+	}
 	if u := utf16.Encode([]rune(s)); len(u) > limit {
 		if utf16.IsSurrogate(rune(u[limit-1])) && u[limit-1] < 0xdc00 {
 			limit--

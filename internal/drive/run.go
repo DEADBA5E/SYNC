@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ type Progress func(done, total int64, file string)
 type runner struct {
 	done     int64
 	known    map[string]string
+	made     map[string][]byte
 	manifest manifest
 	mu       sync.Mutex
 	plan     Plan
@@ -52,6 +54,9 @@ func (p Plan) Run(ctx context.Context, progress Progress) (err error) {
 	defer func() {
 		err = errors.CombineErrors(err, errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive"))
 	}()
+	if err := r.build(ctx); err != nil {
+		return err
+	}
 	if err := r.makeRoom(); err != nil {
 		return err
 	}
@@ -104,34 +109,65 @@ func (r *runner) save() error {
 
 // ! makeRoom only gives up the old library's files first when the new ones don't fit beside them.
 func (r *runner) makeRoom() error {
-	free, block, err := space(r.plan.root)
+	free, block, err := r.plan.space(r.plan.root)
 	if err != nil {
 		return errors.Wrap(err, "drive")
 	}
 	if block == 0 {
 		return nil
 	}
-	const spare = 16 << 20
-	need := int64(spare)
+	blocks := func(n int64) int64 { return (n + block - 1) / block * block }
+	const spare = 4 << 20
+	need := int64(spare) + r.folders()*block
 	for _, f := range r.plan.Copy {
-		need += (f.Size + block - 1) / block * block
+		need += blocks(f.Size)
 	}
+	for _, b := range r.made {
+		need += blocks(int64(len(b)))
+	}
+	give := func(files []string) (n int64) {
+		for _, f := range files {
+			n += blocks(r.plan.onDrive[library.Fold(f)])
+		}
+		return n
+	}
+	gone, replaced := give(r.plan.Delete), give(paths(r.plan.Copy))
 	if need <= free {
 		return nil
 	}
-	var old int64
-	for _, f := range append(paths(r.plan.Copy), r.plan.Delete...) {
-		old += (r.plan.old.Files[f].Size + block - 1) / block * block
+	if need > free+gone+replaced {
+		return errors.Newf("%s is too small: %s more is needed", r.plan.root, Size(need-free-gone-replaced))
 	}
-	if need > free+old {
-		return errors.Newf("%s is too small: %s more is needed", r.plan.root, Size(need-free-old))
+	old := r.plan.Delete
+	if need > free+gone {
+		old = append(paths(r.plan.Copy), old...)
 	}
-	for _, f := range r.plan.Delete {
+	for _, f := range old {
 		if err := r.remove(f); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ! folders counts the folders that have to be made, which take a block each.
+func (r *runner) folders() int64 {
+	there := map[string]bool{".": true}
+	up := func(file string) (n int64) {
+		for dir := path.Dir(file); !there[dir]; dir = path.Dir(dir) {
+			there[dir] = true
+			n++
+		}
+		return n
+	}
+	for f := range r.plan.onDrive {
+		up(f)
+	}
+	var n int64
+	for _, f := range r.plan.Copy {
+		n += up(library.Fold(f.Path))
+	}
+	return n
 }
 
 func paths(files []library.File) []string {
@@ -219,8 +255,24 @@ func open(ctx context.Context, f library.File) (io.ReadCloser, error) {
 
 // ! place writes a file beside the drive's others and then swaps it in, so no name ever holds half a file.
 func (r *runner) place(ctx context.Context, in io.Reader, file, staging string, buf []byte, copied func(int64)) (sum string, n int64, err error) {
-	tmp, dst := local(r.plan.root, stagingPath+"/"+staging), local(r.plan.root, file)
-	if err := errors.CombineErrors(os.MkdirAll(filepath.Dir(tmp), 0o755), os.MkdirAll(filepath.Dir(dst), 0o755)); err != nil {
+	sum, n, err = r.stage(ctx, in, file, staging, buf, copied)
+	if err != nil {
+		return "", 0, err
+	}
+	return sum, n, r.swap(file, staging)
+}
+
+func (r *runner) swap(file, staging string) error {
+	dst := local(r.plan.root, file)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return errors.Wrap(err, "drive")
+	}
+	return errors.Wrap(os.Rename(local(r.plan.root, stagingPath+"/"+staging), dst), "drive")
+}
+
+func (r *runner) stage(ctx context.Context, in io.Reader, file, staging string, buf []byte, copied func(int64)) (sum string, n int64, err error) {
+	tmp := local(r.plan.root, stagingPath+"/"+staging)
+	if err := os.MkdirAll(filepath.Dir(tmp), 0o755); err != nil {
 		return "", 0, errors.Wrap(err, "drive")
 	}
 	out, err := os.Create(tmp)
@@ -250,17 +302,36 @@ func (r *runner) place(ctx context.Context, in io.Reader, file, staging string, 
 	if err := errors.CombineErrors(err, out.Close()); err != nil {
 		return "", 0, errors.Wrapf(err, "%s", file)
 	}
-	return hex.EncodeToString(h.Sum(nil)), n, errors.Wrap(os.Rename(tmp, dst), "drive")
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-func (r *runner) publish(ctx context.Context) error {
-	made := map[string][]byte{}
+// ! build makes the databases before anything is written, so a library that has no valid database costs no time.
+func (r *runner) build(ctx context.Context) error {
+	r.made = map[string][]byte{}
 	for _, db := range r.plan.Publish {
-		b, err := build(ctx, db, r.plan.export.Tables)
+		b, err := build(ctx, db, r.plan.keeper.add(db, r.plan.export.Tables))
 		if err != nil {
 			return err
 		}
-		made[db] = b
+		r.made[db] = b
+	}
+	if tags := r.plan.keeper.tags; tags != nil {
+		r.made[pdb.ExtPath] = tags
+	}
+	return nil
+}
+
+// ! publish puts the databases beside the old ones first. Swapping them in then takes no time, which matters because
+// ! My Tags are in another file than the tracks they belong to.
+func (r *runner) publish(ctx context.Context) error {
+	staged := slices.Sorted(maps.Keys(r.made))
+	entries := map[string]entry{}
+	for _, db := range staged {
+		sum, n, err := r.stage(ctx, bytes.NewReader(r.made[db]), db, path.Base(db), make([]byte, blockSize), func(int64) {})
+		if err != nil {
+			return err
+		}
+		entries[db] = entry{Key: r.plan.key, SHA256: sum, Size: n}
 	}
 	for _, m := range r.plan.Moves {
 		dst := local(r.plan.root, m.File.Path)
@@ -277,12 +348,13 @@ func (r *runner) publish(ctx context.Context) error {
 	if err := r.save(); err != nil {
 		return err
 	}
-	for _, db := range r.plan.Publish {
-		sum, n, err := r.place(ctx, bytes.NewReader(made[db]), db, "database", make([]byte, blockSize), func(int64) {})
-		if err != nil {
+	for _, db := range staged {
+		if err := r.swap(db, path.Base(db)); err != nil {
 			return err
 		}
-		r.manifest.Files[db] = entry{Key: r.plan.key, SHA256: sum, Size: n}
+	}
+	for _, db := range r.plan.Publish {
+		r.manifest.Files[db] = entries[db]
 	}
 	return r.save()
 }

@@ -21,12 +21,14 @@ deadsync verify /Volumes/USB                     # check a drive later
 
 Make a `.cdb` library with [deadbea7](https://github.com/DEADBA5E/BEA7): `deadbea7 analyze ~/Music`.
 
-1. **Plan.** Compare the library with the list that the last export left on the drive, `PIONEER/deadsync.json`.
+1. **Plan.** Compare the library with the receipt that the last export left on the drive, `PIONEER/deadsync.json`. The receipt is trusted, so files are only looked at when they are about to change. With `-verify`, every file is looked at.
 2. **Copy.** Write the audio, artwork and analysis files that are new or changed. Tracks keep the folders they have in the library, so editing a tag never copies audio again, and a renamed folder is only moved.
 3. **Publish.** Replace the databases last. A stopped export leaves the old library in place, and the next one carries on from there. If the drive is too full to hold old and new files together, the old ones go first.
 4. **Verify**, if asked. Read every file back and compare it with what was copied. The drive is ready to play before this starts. The next export repairs what is wrong.
 
-`deadsync` doesn't replace a library or files that it didn't write unless told to with `-force`. Play histories and My Tags on the drive are lost when its databases are replaced.
+`deadsync` doesn't replace a library or files that it didn't write unless told to with `-force`.
+
+Play histories and My Tags on the drive are kept, also when `-force` replaces a rekordbox library. They follow tracks that were moved or renumbered. Plays of tracks that are no longer in the library are left out. Each database keeps its own histories, since a player only adds to the one it reads. Hot cue banks, and cues saved on a player, aren't kept when their files are replaced.
 
 A drive can hold two databases, and players differ in which they read:
 

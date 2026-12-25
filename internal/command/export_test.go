@@ -139,6 +139,14 @@ func TestExport(t *testing.T) {
 		require.NoFileExists(t, r.on(pdb.Path))
 		require.FileExists(t, r.on(onelib.LibraryPath))
 	})
+	t.Run("trusts the last export", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		require.NoError(t, os.Remove(r.on("Contents/House/one.wav")))
+		require.Contains(t, r.export(), "0 files to write")
+		require.Contains(t, r.export("-verify"), "1 files to write")
+	})
 	t.Run("only a plan", func(t *testing.T) {
 		t.Parallel()
 		r := newRig(t)
@@ -172,6 +180,189 @@ func TestExport(t *testing.T) {
 	})
 }
 
+func (r rig) library() library.Export {
+	r.t.Helper()
+	found, err := source.Resolve(r.t.Context(), []string{r.music})
+	require.NoError(r.t, err)
+	e, err := library.Load(r.t.Context(), r.db, found[0], filepath.Base(r.drive))
+	require.NoError(r.t, err)
+	return e
+}
+
+func (r rig) change(statement string) {
+	r.t.Helper()
+	_, err := r.db.Exec(statement)
+	require.NoError(r.t, err)
+}
+
+// ! play puts histories and My Tags on a drive as a player and rekordbox do: 001 has all tracks in reverse, 002 only the first.
+func (r rig) play() {
+	r.t.Helper()
+	t := r.tables()
+	for name, rows := range map[string][]onelib.Row{
+		"history":         {{"attribute": int64(0), "history_id": int64(1), "history_id_parent": int64(0), "name": "HISTORY 001", "sequenceNo": int64(1)}, {"attribute": int64(0), "history_id": int64(2), "history_id_parent": int64(0), "name": "HISTORY 002", "sequenceNo": int64(2)}},
+		"history_content": {{"content_id": int64(3), "history_id": int64(1), "sequenceNo": int64(1)}, {"content_id": int64(2), "history_id": int64(1), "sequenceNo": int64(2)}, {"content_id": int64(1), "history_id": int64(1), "sequenceNo": int64(3)}, {"content_id": int64(1), "history_id": int64(2), "sequenceNo": int64(1)}},
+		"myTag":           {{"attribute": int64(0), "myTag_id": int64(77), "myTag_id_parent": int64(0), "name": "Peak Time", "sequenceNo": int64(0)}},
+		"myTag_content":   {{"content_id": int64(1), "myTag_id": int64(77)}, {"content_id": int64(3), "myTag_id": int64(77)}},
+	} {
+		t.Tables[name].Rows = rows
+	}
+	t.Tables["property"].Rows[0]["myTagMasterDBID"] = int64(42)
+	b, err := pdb.Build(t)
+	require.NoError(r.t, err)
+	require.NoError(r.t, os.WriteFile(r.on(pdb.Path), b, 0o644))
+	require.NoError(r.t, onelib.WriteFile(r.t.Context(), r.on(onelib.LibraryPath), t))
+}
+
+func played(t onelib.Tables) map[string][]string {
+	paths, names := map[any]string{}, map[any]string{}
+	for _, r := range t.Tables["content"].Rows {
+		paths[r["content_id"]] = r["path"].(string)
+	}
+	for _, r := range t.Tables["history"].Rows {
+		names[r["history_id"]] = r["name"].(string)
+	}
+	out := map[string][]string{}
+	for _, r := range t.Tables["history_content"].Rows {
+		out[names[r["history_id"]]] = append(out[names[r["history_id"]]], paths[r["content_id"]])
+	}
+	if tags := t.Tables["myTag"]; tags != nil && len(tags.Rows) > 0 {
+		for _, r := range t.Tables["myTag_content"].Rows {
+			out["Peak Time"] = append(out["Peak Time"], paths[r["content_id"]])
+		}
+	}
+	return out
+}
+
+func TestKeep(t *testing.T) {
+	const one, two, three = "/Contents/House/one.wav", "/Contents/House/two.wav", "/Contents/Techno/three.wav"
+	t.Run("what players added", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("writes many drives")
+		}
+		for _, tc := range []struct {
+			args   []string
+			change func(r rig)
+			first  []string
+			name   string
+			said   string
+			second []string
+			tagged []string
+		}{
+			{change: func(r rig) { r.change(`UPDATE tracks SET title = 'New'`) }, first: []string{three, two, one}, name: "tag", said: "2 play histories and 1 My Tags are kept", second: []string{one}, tagged: []string{one, three}},
+			{change: func(r rig) {
+				require.NoError(r.t, os.Remove(filepath.Join(r.music, "House/one.wav")))
+			}, first: []string{three, two}, name: "removed track", said: "2 plays of tracks that are no longer in the library", tagged: []string{three}},
+			{change: func(r rig) {
+				require.NoError(r.t, os.Rename(filepath.Join(r.music, "House"), filepath.Join(r.music, "Disco")))
+				require.NoError(r.t, fixture.Sync(r.t.Context(), r.db, r.music))
+			}, first: []string{three, "/Contents/Disco/two.wav", "/Contents/Disco/one.wav"}, name: "renamed folder", said: "2 play histories", second: []string{"/Contents/Disco/one.wav"}, tagged: []string{"/Contents/Disco/one.wav", three}},
+			{args: []string{"-force"}, change: func(r rig) { require.NoError(r.t, os.Remove(r.on("PIONEER/deadsync.json"))) }, first: []string{three, two, one}, name: "another program's library", said: "2 play histories", second: []string{one}, tagged: []string{one, three}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t)
+				r.export()
+				r.play()
+				tc.change(r)
+				require.Contains(t, r.export(append(tc.args, "-verify")...), tc.said)
+				want := map[string][]string{"HISTORY 001": tc.first}
+				if tc.second != nil {
+					want["HISTORY 002"] = tc.second
+				}
+				b, err := os.ReadFile(r.on(pdb.Path))
+				require.NoError(t, err)
+				old, err := pdb.Read(b)
+				require.NoError(t, err)
+				require.Equal(t, want, played(old))
+				require.Len(t, old.Tables["history"].Rows, len(want))
+				want["Peak Time"] = tc.tagged
+				got := r.tables()
+				require.Equal(t, want, played(got))
+				require.Equal(t, int64(42), got.Tables["property"].Rows[0]["myTagMasterDBID"])
+			})
+		}
+	})
+	t.Run("unless it can't be read", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		r.write(r.on(pdb.Path), "noise")
+		r.change(`UPDATE tracks SET title = 'New'`)
+		code, _, stderr := output(t, "export", "-o", r.drive, r.music)
+		require.Equal(t, 1, code)
+		require.Contains(t, stderr, "can't be read to keep its play histories")
+		code, _, stderr = output(t, "export", "-force", "-o", r.drive, r.music)
+		require.Zero(t, code)
+		require.Contains(t, stderr, "its play histories and My Tags are lost")
+	})
+}
+
+func TestRoom(t *testing.T) {
+	const block, spare = 4096, 4 << 20
+	t.Run("on a full drive", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("writes many drives")
+		}
+		for _, tc := range []struct {
+			free int64
+			gone bool
+			name string
+			want string
+		}{
+			{free: spare + 2<<20, name: "fits beside the old files"},
+			{free: spare + 700<<10, gone: true, name: "fits in their place"},
+			{free: spare, name: "too small", want: "is too small"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t)
+				r.export()
+				require.NoError(t, os.RemoveAll(filepath.Join(r.music, "House")))
+				require.NoError(t, fixture.Tracks(r.music, "New/a.wav", "New/b.wav"))
+				require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+				p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true, Space: func(string) (int64, int64, error) { return tc.free, block, nil }})
+				require.NoError(t, err)
+				early := false
+				err = p.Run(t.Context(), func(int64, int64, string) {
+					if _, err := os.Stat(r.on("Contents/House/one.wav")); err != nil {
+						early = true
+					}
+				})
+				if tc.want != "" {
+					require.ErrorContains(t, err, tc.want)
+					require.Len(t, r.paths(), 3)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tc.gone, early)
+				require.Len(t, r.paths(), 3)
+			})
+		}
+	})
+	t.Run("after a stop", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		require.NoError(t, fixture.Tracks(r.music, "House/two.wav", "House/one.wav"))
+		full := drive.Options{OneLibrary: true, PDB: true, Space: func(string) (int64, int64, error) { return spare + 600<<10, block, nil }}
+		for _, stopped := range []bool{true, false} {
+			p, err := drive.NewPlan(t.Context(), r.drive, r.library(), full)
+			require.NoError(t, err)
+			ctx, stop := context.WithCancel(t.Context())
+			if stopped {
+				stop()
+				require.ErrorIs(t, p.Run(ctx, nil), context.Canceled)
+				continue
+			}
+			require.NoError(t, p.Run(ctx, nil))
+			stop()
+		}
+		code, _, stderr := output(t, "verify", r.drive)
+		require.Zero(t, code, stderr)
+	})
+}
+
 func TestStop(t *testing.T) {
 	t.Run("keeps the old library", func(t *testing.T) {
 		r := newRig(t)
@@ -181,11 +372,7 @@ func TestStop(t *testing.T) {
 		require.NoError(t, fixture.Tracks(r.music, "New/a.wav", "New/b.wav", "New/c.wav", "New/d.wav", "New/e.wav", "New/f.wav"))
 		require.NoError(t, os.Remove(filepath.Join(r.music, "House/one.wav")))
 		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
-		found, err := source.Resolve(t.Context(), []string{r.music})
-		require.NoError(t, err)
-		e, err := library.Load(t.Context(), r.db, found[0], filepath.Base(r.drive))
-		require.NoError(t, err)
-		p, err := drive.NewPlan(t.Context(), r.drive, e, drive.Options{OneLibrary: true, PDB: true})
+		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true})
 		require.NoError(t, err)
 		ctx, stop := context.WithCancel(t.Context())
 		err = p.Run(ctx, func(done, _ int64, _ string) {

@@ -15,7 +15,8 @@ $ deadsync export -h
 Usage: deadsync export [flags] [SRC]
 
 Bring a drive up to date with a library: its tracks, playlists, cues, beat grids,
-waveforms and artwork. Only what changed is written.
+waveforms and artwork. Only what changed is written. Play histories and My Tags on the
+drive are kept.
 
 The databases are replaced last, so a drive whose export was stopped still has its old
 library. With -verify the drive is ready to play before the check starts.
@@ -31,4 +32,4 @@ $ deadsync verify -h
 Usage: deadsync verify DRIVE
 
 Read everything deadsync wrote to a drive back and compare it with what was written.
-Nothing is changed. It takes about as long as reading the whole drive.
+Only the list of what to repair changes. It takes about as long as reading the whole drive.
