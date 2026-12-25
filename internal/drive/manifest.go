@@ -22,12 +22,16 @@ const (
 // ! databases are what rekordbox keeps on a drive. exportExt.pdb holds My Tags for export.pdb.
 var databases = []string{pdb.Path, pdb.ExtPath, onelib.LibraryPath}
 
-// ! An entry without a key is a file that was about to be written.
+// ! An entry without a key is a file that was about to be written, and an empty one may also be damaged.
 type entry struct {
 	Key    string `json:"key,omitempty"`
 	SHA256 string `json:"sha256,omitempty"`
 	Size   int64  `json:"size,omitempty"`
 }
+
+// ! damaged is for databases, whose entries are only empty once a check found them unusable: until a new one is swapped
+// ! in, the old one is still there with all that players added to it.
+func (e entry) damaged() bool { return e == entry{} }
 
 type manifest struct {
 	Files   map[string]entry `json:"files"`

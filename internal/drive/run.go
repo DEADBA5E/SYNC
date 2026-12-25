@@ -67,7 +67,12 @@ func (p Plan) Run(ctx context.Context, progress Progress) (err error) {
 		r.expect(m.File.Path)
 	}
 	for _, db := range p.Publish {
+		was, listed := p.old.Files[db]
+		if !listed {
+			was.Size = p.onDrive[library.Fold(db)]
+		}
 		r.expect(db)
+		r.manifest.Files[db] = entry{SHA256: was.SHA256, Size: was.Size}
 	}
 	if err := r.manifest.write(p.root); err != nil {
 		return err

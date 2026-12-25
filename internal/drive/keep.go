@@ -58,17 +58,22 @@ func newKeeper(t onelib.Tables) *keeper {
 	return k
 }
 
-// ! ids maps the tracks of an old database to the new ones. A track that isn't where it was is known by its name and size.
+// ! ids maps the tracks of an old database to the new ones. A track that isn't where it was is known by its name and
+// ! size, unless it is a copy of one that is.
 func (k *keeper) ids(old onelib.Tables) map[int64]int64 {
-	out := map[int64]int64{}
-	for _, r := range old.Tables["content"].Rows {
+	out, taken := map[int64]int64{}, map[int64]bool{}
+	content := rows(old, "content")
+	for _, r := range content {
 		file, _ := r["path"].(string)
-		id, ok := k.paths[library.Fold(file)]
-		if !ok {
-			id = k.sizes[named{name: library.Fold(path.Base(file)), size: integer(r["fileSize"])}]
+		if id, ok := k.paths[library.Fold(file)]; ok {
+			out[integer(r["content_id"])], taken[id] = id, true
 		}
-		if id != 0 {
-			out[integer(r["content_id"])] = id
+	}
+	for _, r := range content {
+		file, _ := r["path"].(string)
+		id := k.sizes[named{name: library.Fold(path.Base(file)), size: integer(r["fileSize"])}]
+		if _, found := out[integer(r["content_id"])]; !found && id != 0 && !taken[id] {
+			out[integer(r["content_id"])], taken[id] = id, true
 		}
 	}
 	return out
@@ -217,9 +222,13 @@ func tables(ctx context.Context, file, name string) (onelib.Tables, error) {
 	return t, nil
 }
 
-// ! keep reads the databases that this plan replaces or removes. One that can't be read has nothing to keep if the
-// ! last export didn't finish it, or a check found it damaged.
+// ! keep reads the databases that this plan replaces or removes. One that can't be read has nothing to
+// ! keep if a check found it damaged.
 func (p *Plan) keep(ctx context.Context, force bool) error {
+	expendable := func(db string) bool {
+		e, listed := p.old.Files[db]
+		return force || listed && e.damaged()
+	}
 	p.keeper = newKeeper(p.export.Tables)
 	lose := func(file string, allowed bool, err error) error {
 		if ctx.Err() != nil {
@@ -233,14 +242,14 @@ func (p *Plan) keep(ctx context.Context, force bool) error {
 	}
 	for _, db := range p.Publish {
 		if err := p.keeper.read(ctx, p.root, db); err != nil {
-			if err := lose(db, force || p.old.Files[db].Key == "", err); err != nil {
+			if err := lose(db, expendable(db), err); err != nil {
 				return err
 			}
 		}
 	}
 	if slices.Contains(p.Publish, pdb.Path) {
 		if err := p.keeper.readTags(p.root); err != nil {
-			if err := lose(pdb.ExtPath, force || p.old.Files[pdb.Path].Key == "", err); err != nil {
+			if err := lose(pdb.ExtPath, expendable(pdb.Path), err); err != nil {
 				return err
 			}
 			p.Delete = append(p.Delete, pdb.ExtPath)
@@ -263,6 +272,9 @@ func (p *Plan) giveUp(ctx context.Context, force bool) error {
 		tagged := k.kept.Tags > 0 || db == pdb.Path && slices.Contains(p.Delete, pdb.ExtPath)
 		if err == nil && k.kept.Histories+k.kept.Plays == 0 && !tagged {
 			continue
+		}
+		if err != nil && !force {
+			return errors.Newf("%s can't be read, and play histories and My Tags in it would be lost: %v; remove it with -force", db, err)
 		}
 		if !force {
 			return errors.Newf("%s has play histories or My Tags, which would be lost with it; write both databases, or remove it with -force", db)

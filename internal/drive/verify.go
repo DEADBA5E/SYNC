@@ -79,7 +79,9 @@ func Verify(ctx context.Context, root string, progress Progress) (Report, error)
 		report.Bytes += reads[i]
 		if p != "" {
 			report.Bad = append(report.Bad, files[i]+": "+p)
-			m.Files[files[i]], broken = entry{}, true
+			if m.Files[files[i]].Key != "" {
+				m.Files[files[i]], broken = entry{}, true
+			}
 		}
 	}
 	if !broken {
