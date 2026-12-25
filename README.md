@@ -28,7 +28,7 @@ Make a `.cdb` library with [deadbea7](https://github.com/DEADBA5E/BEA7): `deadbe
 
 `deadsync` doesn't replace a library or files that it didn't write unless told to with `-force`.
 
-Play histories and My Tags on the drive are kept, also when `-force` replaces a rekordbox library. They follow tracks that were moved or renumbered. Plays of tracks that are no longer in the library are left out. Each database keeps its own histories, since a player only adds to the one it reads. Hot cue banks, and cues saved on a player, aren't kept when their files are replaced.
+Play histories and My Tags on the drive are kept, also when `-force` replaces a rekordbox library. They follow tracks that were moved or renumbered. Plays of tracks that are no longer in the library are left out. Each database keeps its own histories, since a player only adds to the one it reads, and `-format` doesn't remove a database that has any without `-force`. Hot cue banks, and cues saved on a player, aren't kept when their files are replaced.
 
 A drive can hold two databases, and players differ in which they read:
 

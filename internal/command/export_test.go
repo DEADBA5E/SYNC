@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/DEADBA5E/CDB/onelib"
@@ -211,7 +212,22 @@ func (r rig) play() {
 	b, err := pdb.Build(t)
 	require.NoError(r.t, err)
 	require.NoError(r.t, os.WriteFile(r.on(pdb.Path), b, 0o644))
+	require.NoError(r.t, os.WriteFile(r.on(pdb.ExtPath), fixture.Tags(1, 3), 0o644))
 	require.NoError(r.t, onelib.WriteFile(r.t.Context(), r.on(onelib.LibraryPath), t))
+}
+
+// ! tagged lists the tracks that an exportExt.pdb written by fixture.Tags has tags for, by their paths.
+func (r rig) tagged(ids map[any]string) (out []string) {
+	r.t.Helper()
+	const page, rows = 4096, 2
+	b, err := os.ReadFile(r.on(pdb.ExtPath))
+	require.NoError(r.t, err)
+	for i := range rows {
+		if b[3*page-4]&(1<<i) != 0 {
+			out = append(out, ids[int64(b[2*page+0x28+16*i+4])])
+		}
+	}
+	return out
 }
 
 func played(t onelib.Tables) map[string][]string {
@@ -276,12 +292,66 @@ func TestKeep(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, want, played(old))
 				require.Len(t, old.Tables["history"].Rows, len(want))
+				ids := map[any]string{}
+				for _, row := range old.Tables["content"].Rows {
+					ids[row["content_id"]] = row["path"].(string)
+				}
+				require.Equal(t, tc.tagged, r.tagged(ids))
 				want["Peak Time"] = tc.tagged
 				got := r.tables()
 				require.Equal(t, want, played(got))
 				require.Equal(t, int64(42), got.Tables["property"].Rows[0]["myTagMasterDBID"])
 			})
 		}
+	})
+	t.Run("the order of a history", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		r.play()
+		mixed := r.tables()
+		slices.Reverse(mixed.Tables["history_content"].Rows)
+		require.NoError(t, onelib.WriteFile(t.Context(), r.on(onelib.LibraryPath), mixed))
+		r.change(`UPDATE tracks SET title = 'New'`)
+		r.export()
+		require.Equal(t, []string{three, two, one}, played(r.tables())["HISTORY 001"])
+	})
+	t.Run("a database that isn't wanted", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("writes many drives")
+		}
+		for _, tc := range []struct{ file, format, name string }{
+			{file: pdb.Path, format: "onelibrary", name: "PDB"},
+			{file: onelib.LibraryPath, format: "pdb", name: "OneLibrary"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t)
+				r.export()
+				r.play()
+				code, _, stderr := output(t, "export", "-format", tc.format, "-o", r.drive, r.music)
+				require.Equal(t, 1, code)
+				require.Contains(t, stderr, "would be lost with it")
+				require.FileExists(t, r.on(tc.file))
+				code, _, stderr = output(t, "export", "-force", "-format", tc.format, "-o", r.drive, r.music)
+				require.Zero(t, code)
+				require.Contains(t, stderr, "My Tags in "+tc.file+" are lost")
+				require.NoFileExists(t, r.on(tc.file))
+			})
+		}
+	})
+	t.Run("damaged tags", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		r.play()
+		r.write(r.on(pdb.ExtPath), "noise")
+		r.change(`UPDATE tracks SET title = 'New'`)
+		code, _, stderr := output(t, "export", "-o", r.drive, r.music)
+		require.Equal(t, 1, code)
+		require.Contains(t, stderr, "exportExt.pdb can't be read to keep")
+		require.Contains(t, r.export("-force"), "2 play histories")
+		require.NoFileExists(t, r.on(pdb.ExtPath))
 	})
 	t.Run("unless it can't be read", func(t *testing.T) {
 		t.Parallel()
@@ -294,7 +364,7 @@ func TestKeep(t *testing.T) {
 		require.Contains(t, stderr, "can't be read to keep its play histories")
 		code, _, stderr = output(t, "export", "-force", "-o", r.drive, r.music)
 		require.Zero(t, code)
-		require.Contains(t, stderr, "its play histories and My Tags are lost")
+		require.Contains(t, stderr, "My Tags in "+pdb.Path+" are lost")
 	})
 }
 

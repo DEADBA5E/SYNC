@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -27,13 +28,14 @@ type Kept struct {
 // ! A keeper carries play histories and My Tags over to the databases that replace a drive's, where tracks
 // ! have other ids.
 type keeper struct {
-	kept   Kept
-	lists  map[string]bool
-	paths  map[string]int64
-	plays  map[string]bool
-	sizes  map[named]int64
-	tables map[string]map[string][]onelib.Row
-	tags   []byte
+	kept       Kept
+	lists      map[string]bool
+	paths      map[string]int64
+	plays      map[string]bool
+	renumbered map[int64]int64
+	sizes      map[named]int64
+	tables     map[string]map[string][]onelib.Row
+	tags       []byte
 }
 
 type named struct {
@@ -88,7 +90,9 @@ func (k *keeper) read(ctx context.Context, root, db string) error {
 	for _, r := range rows(old, "history") {
 		names[integer(r["history_id"])], _ = r["name"].(string)
 	}
-	for _, r := range rows(old, "history_content") {
+	entries := slices.Clone(rows(old, "history_content"))
+	slices.SortStableFunc(entries, func(a, b onelib.Row) int { return cmp.Compare(integer(a["sequenceNo"]), integer(b["sequenceNo"])) })
+	for _, r := range entries {
 		list := integer(r["history_id"])
 		all[list] = true
 		id, ok := ids[integer(r["content_id"])]
@@ -122,9 +126,14 @@ func (k *keeper) read(ctx context.Context, root, db string) error {
 		out["property"] = []onelib.Row{{"myTagMasterDBID": r["myTagMasterDBID"]}}
 	}
 	k.tables[db] = out
-	if db != pdb.Path {
-		return nil
+	if db == pdb.Path {
+		k.renumbered = ids
 	}
+	return nil
+}
+
+// ! readTags takes the My Tags of an export.pdb that was read before.
+func (k *keeper) readTags(root string) error {
 	ext, err := os.ReadFile(local(root, pdb.ExtPath))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -132,8 +141,15 @@ func (k *keeper) read(ctx context.Context, root, db string) error {
 	if err != nil {
 		return err
 	}
-	k.tags, err = pdb.Retag(ext, ids)
-	return err
+	if k.renumbered == nil {
+		return errors.Newf("%s can't be read", pdb.Path)
+	}
+	tags, err := pdb.Retag(ext, k.renumbered)
+	if err != nil {
+		return err
+	}
+	k.tags = tags
+	return nil
 }
 
 // ! add returns the tables of a new database with what was kept from the old one.
@@ -201,32 +217,59 @@ func tables(ctx context.Context, file, name string) (onelib.Tables, error) {
 	return t, nil
 }
 
-// ! keep reads the databases that this plan replaces. One that can't be read has nothing to keep if the last
-// ! export didn't finish it, or a check found it damaged.
+// ! keep reads the databases that this plan replaces or removes. One that can't be read has nothing to keep if the
+// ! last export didn't finish it, or a check found it damaged.
 func (p *Plan) keep(ctx context.Context, force bool) error {
 	p.keeper = newKeeper(p.export.Tables)
-	for _, db := range p.Publish {
-		err := p.keeper.read(ctx, p.root, db)
-		if err == nil {
-			continue
-		}
+	lose := func(file string, allowed bool, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !force && p.old.Files[db].Key != "" {
-			return errors.Newf("%s can't be read to keep its play histories: %v; replace it with -force", db, err)
+		if !allowed {
+			return errors.Newf("%s can't be read to keep its play histories and My Tags: %v; replace it with -force", file, err)
+		}
+		p.keeper.kept.Lost = append(p.keeper.kept.Lost, file)
+		return nil
+	}
+	for _, db := range p.Publish {
+		if err := p.keeper.read(ctx, p.root, db); err != nil {
+			if err := lose(db, force || p.old.Files[db].Key == "", err); err != nil {
+				return err
+			}
+		}
+	}
+	if slices.Contains(p.Publish, pdb.Path) {
+		if err := p.keeper.readTags(p.root); err != nil {
+			if err := lose(pdb.ExtPath, force || p.old.Files[pdb.Path].Key == "", err); err != nil {
+				return err
+			}
+			p.Delete = append(p.Delete, pdb.ExtPath)
+		}
+	}
+	return p.giveUp(ctx, force)
+}
+
+// ! giveUp makes sure that a database that isn't wanted any more has nothing in it that would be missed.
+func (p *Plan) giveUp(ctx context.Context, force bool) error {
+	for _, db := range []string{pdb.Path, onelib.LibraryPath} {
+		if !slices.Contains(p.Delete, db) {
+			continue
+		}
+		k := newKeeper(p.export.Tables)
+		err := k.read(ctx, p.root, db)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		tagged := k.kept.Tags > 0 || db == pdb.Path && slices.Contains(p.Delete, pdb.ExtPath)
+		if err == nil && k.kept.Histories+k.kept.Plays == 0 && !tagged {
+			continue
+		}
+		if !force {
+			return errors.Newf("%s has play histories or My Tags, which would be lost with it; write both databases, or remove it with -force", db)
 		}
 		p.keeper.kept.Lost = append(p.keeper.kept.Lost, db)
-	}
-	if p.keeper.tags == nil && slices.Contains(p.Publish, pdb.Path) && exists(local(p.root, pdb.ExtPath)) {
-		p.Delete = append(p.Delete, pdb.ExtPath)
 	}
 	return nil
 }
 
 func (p Plan) Kept() Kept { return p.keeper.kept }
-
-func exists(file string) bool {
-	_, err := os.Stat(file)
-	return err == nil
-}

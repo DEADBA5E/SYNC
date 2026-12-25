@@ -9,6 +9,7 @@ import (
 	"github.com/DEADBA5E/CDB/onelib"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DEADBA5E/SYNC/internal/fixture"
 	"github.com/DEADBA5E/SYNC/pdb"
 )
 
@@ -143,30 +144,16 @@ func TestRead(t *testing.T) {
 
 func TestRetag(t *testing.T) {
 	t.Run("follows tracks", func(t *testing.T) {
-		const page, slots, rowSize = 4096, 3, 16
+		const page = 4096
 		le := binary.LittleEndian
-		ext := make([]byte, 3*page)
-		le.PutUint32(ext[4:], page)
-		le.PutUint32(ext[8:], 1)
-		copy(ext[28:], []byte{4, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0})
-		index, data := ext[page:2*page], ext[2*page:]
-		le.PutUint32(index[8:], 4)
-		le.PutUint32(index[12:], 2)
-		index[0x1b] = 0x64
-		le.PutUint32(data[8:], 4)
-		le.PutUint32(data[0x18:], 0x24<<24|slots<<13|slots)
-		le.PutUint16(data[page-4:], 1<<slots-1)
-		for i := range slots {
-			le.PutUint16(data[page-6-2*i:], uint16(i*rowSize))
-			le.PutUint32(data[0x28+i*rowSize+4:], uint32(i+1))
-		}
+		ext := fixture.Tags(1, 2, 3)
 		out, err := pdb.Retag(ext, map[int64]int64{1: 9, 3: 1})
 		require.NoError(t, err)
 		got := out[2*page:]
-		require.Equal(t, uint32(0x24<<24|2<<13|slots), le.Uint32(got[0x18:]))
+		require.Equal(t, uint32(0x24<<24|2<<13|3), le.Uint32(got[0x18:]))
 		require.Equal(t, uint16(0b101), le.Uint16(got[page-4:]))
 		require.Equal(t, []uint32{9, 2, 1}, []uint32{le.Uint32(got[0x2c:]), le.Uint32(got[0x3c:]), le.Uint32(got[0x4c:])})
-		require.Equal(t, uint32(1), le.Uint32(data[0x2c:]))
+		require.Equal(t, uint32(1), le.Uint32(ext[2*page+0x2c:]))
 	})
 	t.Run("rejects other files", func(t *testing.T) {
 		_, err := pdb.Retag([]byte("mine"), nil)

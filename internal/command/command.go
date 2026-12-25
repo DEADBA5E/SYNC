@@ -144,7 +144,7 @@ func (t tool) kept(k drive.Kept) {
 		fmt.Fprintf(t.out, "%d plays of tracks that are no longer in the library are left out of the histories\n", k.Plays)
 	}
 	for _, db := range k.Lost {
-		fmt.Fprintf(t.err, "%s can't be read, so its play histories and My Tags are lost\n", db)
+		fmt.Fprintf(t.err, "the play histories and My Tags in %s are lost\n", db)
 	}
 }
 

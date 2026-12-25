@@ -35,6 +35,11 @@ github.com/DEADBA5E/SYNC/internal/command
       renamed folder
       tag
   TestKeep
+    a database that isn't wanted [slow]
+      OneLibrary
+      PDB
+    damaged tags
+    the order of a history
     unless it can't be read
     what players added [slow]
       another program's library
