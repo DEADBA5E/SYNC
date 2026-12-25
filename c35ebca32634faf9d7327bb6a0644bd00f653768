@@ -1,0 +1,36 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "aefaee15c0be90f79c2ef77559554177766d7dbf",
+  "cost_usd": 1.2333519,
+  "findings": [
+    {
+      "file": "internal/drive/run.go",
+      "line": 192,
+      "message": "makeRoom deletes the drive's existing copies of plan.Copy without checking that a file's Source isn't that same file. Exporting a library to the drive it lives on (e.g. `-force -o /Volumes/USB /Volumes/USB` with audio already under Contents/, which the namer maps to the same path) on a drive without room for a second copy removes the source audio, then fails to open it: permanent data loss. Reject such sources (os.SameFile) or never remove them.",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/library/library.go",
+      "line": 236,
+      "message": "The analysis file key leaves out the vbr_info entries that makeAnalysis writes into the DAT's PVBR tag. If those entries are added or corrected for an existing analysis, the key stays the same, so the drive keeps the stale seek table and even `-verify` reports it as up to date. Include a hash of the entries in the digest.",
+      "severity": "advice"
+    },
+    {
+      "file": "aefaee1",
+      "line": 0,
+      "message": "The title has no `area: summary` prefix, which AGENTS.md requires, and there is no body. Release-note readers aren't told what matters to users: `-force` semantics, which databases each player reads, that histories and My Tags are kept, or that real players are untested.",
+      "severity": "advice"
+    },
+    {
+      "file": "aefaee1",
+      "line": 0,
+      "message": "One commit adds the PDB writer/reader, ANLZ rewriting, incremental sync with crash recovery, history and My Tag retention, verification, an emulator harness and the CI setup (about 5,400 lines). That is well past one or two vertical slices; a basic export first, then retention, full-drive handling and verify, would make the data-loss paths reviewable.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds the deadsync CLI, which exports a CDB library to a Pioneer-readable drive with incremental copying, history retention and read-back verification. The export and recovery paths look careful by reading (nothing was run), but a forced export whose source is on the target drive can delete the only copy of the audio.",
+  "tree": "c35ebca32634faf9d7327bb6a0644bd00f653768",
+  "version": 1
+}
