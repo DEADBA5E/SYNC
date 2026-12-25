@@ -156,6 +156,9 @@ func TestExport(t *testing.T) {
 		require.NoError(t, os.Mkdir(r.on("PIONEER/.deadsync"), 0o755))
 		require.Contains(t, r.export(), "1 files to write")
 		require.NoDirExists(t, r.on("PIONEER/.deadsync"))
+		require.NoError(t, os.Mkdir(r.on("PIONEER/.deadsync"), 0o755))
+		require.Contains(t, r.export(), "0 files to write")
+		require.NoDirExists(t, r.on("PIONEER/.deadsync"))
 		require.Len(t, r.paths(), 3)
 	})
 	t.Run("only a plan", func(t *testing.T) {
@@ -381,6 +384,31 @@ func TestKeep(t *testing.T) {
 		r.export()
 		require.ElementsMatch(t, []string{one, two, three}, played(r.tables())["Peak Time"])
 	})
+	t.Run("another program's files after a stop", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.write(r.on(onelib.LibraryPath), "mine")
+		r.write(r.on("Contents/Techno/three.wav"), "mine")
+		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{Force: true, OneLibrary: true, PDB: true})
+		require.NoError(t, err)
+		ctx, stop := context.WithCancel(t.Context())
+		stop()
+		require.ErrorIs(t, p.Run(ctx, nil), context.Canceled)
+		code, _, stderr := output(t, "export", "-o", r.drive, r.music)
+		require.Equal(t, 1, code)
+		require.Contains(t, stderr, "a library that deadsync didn't write")
+		require.NoError(t, os.Remove(r.on(onelib.LibraryPath)))
+		code, _, stderr = output(t, "export", "-o", r.drive, r.music)
+		require.Equal(t, 1, code)
+		require.Contains(t, stderr, "1 files that deadsync didn't write")
+		code, _, stderr = output(t, "export", "-o", r.drive, filepath.Join(r.music, "House"))
+		require.Zero(t, code, stderr)
+		b, err := os.ReadFile(r.on("Contents/Techno/three.wav"))
+		require.NoError(t, err)
+		require.Equal(t, "mine", string(b))
+		r.export("-force", "-verify")
+		require.Len(t, r.paths(), 3)
+	})
 	t.Run("after a stopped export", func(t *testing.T) {
 		t.Parallel()
 		r := newRig(t)
@@ -503,11 +531,15 @@ func TestRoom(t *testing.T) {
 
 func TestStop(t *testing.T) {
 	t.Run("keeps the old library", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("writes a drive three times")
+		}
+		t.Parallel()
 		r := newRig(t)
 		r.export()
 		before, err := os.ReadFile(r.on(onelib.LibraryPath))
 		require.NoError(t, err)
-		require.NoError(t, fixture.Tracks(r.music, "New/a.wav", "New/b.wav", "New/c.wav", "New/d.wav", "New/e.wav", "New/f.wav"))
+		require.NoError(t, fixture.Tracks(r.music, "New/a.wav", "New/b.wav", "New/c.wav"))
 		require.NoError(t, os.Remove(filepath.Join(r.music, "House/one.wav")))
 		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
 		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true})
@@ -525,7 +557,7 @@ func TestStop(t *testing.T) {
 		require.Len(t, r.paths(), 3)
 		require.NoDirExists(t, r.on("PIONEER/.deadsync"))
 		r.export("-verify")
-		require.Len(t, r.paths(), 8)
+		require.Len(t, r.paths(), 5)
 	})
 }
 

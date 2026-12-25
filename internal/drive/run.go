@@ -49,10 +49,14 @@ type runner struct {
 // ! about what is on the drive, so a plan doesn't trust the receipt of a drive that was pulled out.
 func (p Plan) Run(ctx context.Context, progress Progress) error {
 	if p.Empty() {
-		return nil
+		return errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive")
 	}
 	r := &runner{known: p.old.folded(), manifest: manifest{Files: maps.Clone(p.old.Files), Version: manifestVersion}, plan: p, progress: progress, saved: time.Now(), total: p.Bytes()}
+	maps.DeleteFunc(r.manifest.Files, func(_ string, e entry) bool { return e.Foreign })
 	if err := r.build(ctx); err != nil {
+		return err
+	}
+	if err := sweep(p.root); err != nil {
 		return err
 	}
 	if err := errors.CombineErrors(os.MkdirAll(local(p.root, stagingPath), 0o755), syncDrive(p.root)); err != nil {
@@ -77,12 +81,9 @@ func (r *runner) apply(ctx context.Context) error {
 		r.expect(m.File.Path)
 	}
 	for _, db := range p.Publish {
-		was, listed := p.old.Files[db]
-		if !listed {
-			was.Size = p.onDrive[library.Fold(db)]
-		}
+		was := p.old.Files[db]
 		r.expect(db)
-		r.manifest.Files[db] = entry{SHA256: was.SHA256, Size: was.Size}
+		r.manifest.Files[db] = entry{Foreign: r.manifest.Files[db].Foreign, SHA256: was.SHA256, Size: was.Size}
 	}
 	if err := r.manifest.write(p.root); err != nil {
 		return err
@@ -102,8 +103,25 @@ func (r *runner) apply(ctx context.Context) error {
 }
 
 func (r *runner) expect(file string) {
+	id := library.Fold(file)
+	_, there := r.plan.onDrive[id]
+	was, listed := r.plan.old.Files[r.known[id]]
 	r.forget(file)
-	r.manifest.Files[file] = entry{}
+	r.manifest.Files[file] = entry{Foreign: there && (!listed || was.Foreign)}
+}
+
+// ! sweep removes what a stopped export was writing, but not the folder.
+func sweep(root string) error {
+	left, err := os.ReadDir(local(root, stagingPath))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Wrap(err, "drive")
+	}
+	for _, f := range left {
+		if err := os.RemoveAll(filepath.Join(local(root, stagingPath), f.Name())); err != nil {
+			return errors.Wrap(err, "drive")
+		}
+	}
+	return nil
 }
 
 // ! forget drops the entry of a file whose name was spelled in other case.

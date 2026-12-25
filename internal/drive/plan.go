@@ -90,9 +90,9 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 	p.onDrive = onDrive
 	for _, db := range databases {
 		_, there := onDrive[library.Fold(db)]
-		_, ours := old.Files[db]
+		was, listed := old.Files[db]
 		// ! the My Tags of a library that was replaced stay as they were, so they aren't in the receipt
-		ours = ours || found && db == pdb.ExtPath
+		ours := listed && !was.Foreign || found && db == pdb.ExtPath
 		if there && !ours && !o.Force {
 			return Plan{}, errors.Newf("%s has a library that deadsync didn't write; replace it with -force", root)
 		}
@@ -108,7 +108,7 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 		case there && listed && was.Key == f.Key && was.Size == size:
 			p.Same++
 			continue
-		case there && !listed:
+		case there && (!listed || was.Foreign):
 			foreign = append(foreign, f.Path)
 		}
 		p.Copy = append(p.Copy, f)
@@ -119,8 +119,8 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 	if err := p.databases(onDrive, wanted, o); err != nil {
 		return Plan{}, err
 	}
-	for f := range old.Files {
-		if id := library.Fold(f); !wanted[id] {
+	for f, e := range old.Files {
+		if id := library.Fold(f); !wanted[id] && !e.Foreign {
 			p.Delete = append(p.Delete, f)
 		}
 	}

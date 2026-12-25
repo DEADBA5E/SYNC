@@ -23,10 +23,12 @@ const (
 var databases = []string{pdb.Path, pdb.ExtPath, onelib.LibraryPath}
 
 // ! An entry without a key is a file that was about to be written, and an empty one may also be damaged.
+// ! A foreign one is still the file of another program that was there before.
 type entry struct {
-	Key    string `json:"key,omitempty"`
-	SHA256 string `json:"sha256,omitempty"`
-	Size   int64  `json:"size,omitempty"`
+	Foreign bool   `json:"foreign,omitempty"`
+	Key     string `json:"key,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+	Size    int64  `json:"size,omitempty"`
 }
 
 // ! damaged is for databases, whose entries are only empty once a check found them unusable: until a new one is swapped
