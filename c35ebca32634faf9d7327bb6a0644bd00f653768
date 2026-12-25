@@ -1,0 +1,18 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "41376ffec8f1bae540a484ef490aeeb5e3848dce",
+  "cost_usd": 1.6649312,
+  "findings": [
+    {
+      "file": "internal/library/library.go",
+      "line": 236,
+      "message": "The key of an analysis file leaves out two inputs of its content: the vbr_info entries that makeAnalysis writes into PVBR, and the data itself when sha256 is NULL (coalesced to '', which artwork() handles by hashing the data but this doesn't). If either changes under the same analysis uuid, the export counts the file as up to date, and -verify passes because it only compares with what was copied. Add a digest of the VBR entries, and hash the data when the sha is empty.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds deadsync export and verify, which write a CDB library to a drive for Pioneer and AlphaTheta players; new files are now written straight to their final name. I found no blocking problem from reading the diff. I ran no tests and couldn't read the CDB module it depends on.",
+  "tree": "c35ebca32634faf9d7327bb6a0644bd00f653768",
+  "version": 1
+}
