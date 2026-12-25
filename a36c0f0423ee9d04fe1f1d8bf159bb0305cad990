@@ -1,0 +1,30 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "8f41667024be9ee3d8f3b6a9f119ab5d48df5912",
+  "cost_usd": 1.1685607,
+  "findings": [
+    {
+      "file": "internal/drive/keep.go",
+      "line": 236,
+      "message": "An empty Key is taken to mean the database has nothing to keep, but Run calls expect(db) (run.go:70) before copying, so any export stopped while copying leaves an empty Key on the old, intact database with its histories. If the next export hits a read error on it (likely after a drive was pulled), it replaces the database and loses histories and My Tags without -force, contrary to the documented promise. Line 243 does the same for exportExt.pdb. Record 'publishing started' separately from 'planned', and add a test.",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/drive/keep.go",
+      "line": 268,
+      "message": "When k.read fails, giveUp drops the error and claims the database \"has play histories or My Tags\", which is not known. After verify reports a damaged exportLibrary.db and says to export again, an export with -format pdb stops with this misleading message and never says the file is unreadable. Include the read error, as lose does, and test an unreadable unwanted database.",
+      "severity": "advice"
+    },
+    {
+      "file": "internal/drive/keep.go",
+      "line": 68,
+      "message": "The name-and-size fallback can return an id that another old track already matched by path. If a library had the same file in two folders and one copy was removed, both old ids map to the remaining track, so a My Tag on both yields two identical myTag_content rows (line 120), and plays of the removed copy are not counted as dropped. Skip ids already claimed by a path match, or deduplicate the tag rows, and add a test.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds deadsync, which exports a CDB library to a player-ready drive, verifies it, and carries play histories and My Tags across exports. The staged copy-then-publish design is sound, but after a stopped export an unreadable database is replaced without -force. Reviewed by reading only: tests were not run, and the CDB module source was not accessible.",
+  "tree": "a36c0f0423ee9d04fe1f1d8bf159bb0305cad990",
+  "version": 1
+}

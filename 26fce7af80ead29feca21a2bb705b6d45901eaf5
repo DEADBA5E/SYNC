@@ -1,0 +1,48 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "f78e245acc977999987d32a0af2e419a2fb1eafc",
+  "cost_usd": 1.3450613,
+  "findings": [
+    {
+      "file": "internal/drive/run.go",
+      "line": 124,
+      "message": "makeRoom counts reclaimable space from manifest sizes, but expect() resets every file still to be copied to entry{} (size 0). After a stopped export that was replacing files on a nearly full drive, the retry counts those old copies as 0 bytes and fails with \"is too small\", so it can't carry on as promised. Files replaced with -force that aren't in the manifest are also counted as 0. Use the real sizes that NewPlan already gets from list().",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/drive/run.go",
+      "line": 114,
+      "message": "The databases aren't counted in need; only a fixed 16 MiB spare is. The PDB uses one 4 KiB page per track, so about 4,000 tracks already exceed that before OneLibrary is added. With free space between the spare and the real database size, makeRoom keeps the old files, publish runs out of space, and Delete never runs. Every retry fails the same way, though removing the old files first would make room.",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/drive/verify.go",
+      "line": 90,
+      "message": "When files are bad, Verify writes the manifest back to the drive, and readBack returns on any error before printing report.Bad. On a write-protected SD card or a failing drive, the user sees only a write error and never learns which files are damaged. Print the report even if the manifest can't be saved.",
+      "severity": "blocking"
+    },
+    {
+      "file": "pdb/pdb.go",
+      "line": 233,
+      "message": "When the other strings leave no room, the loop reaches n=1 and calls text(comment, 0), which indexes u[limit-1] = u[-1] and panics for any non-empty comment. The intended \"names of track ... are too long\" error is never returned. Overlong tags (e.g. a junk ISRC with long non-ASCII title, subtitle and path) or a direct pdb.Build caller with a long path can trigger it. Handle limit 0 in text and add a test.",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/command/command.go",
+      "line": 179,
+      "message": "The verify help, also recorded in contract/cli.txt, says \"Nothing is changed\", but Verify rewrites PIONEER/deadsync.json and creates and removes PIONEER/.deadsync when it finds a bad file. Say that it marks bad files for repair, or leave the drive untouched.",
+      "severity": "advice"
+    },
+    {
+      "file": "internal/drive/run.go",
+      "line": 102,
+      "message": "makeRoom has no tests: neither deleting old files first, nor the \"too small\" error, nor retrying after a stop on a full drive. This path deletes the user's old library files before copying, and its accounting is wrong in the cases above. Make the free-space lookup injectable and cover them.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds the real export and verify: planning, copying, PDB, OneLibrary and analysis writing, and read-back. The normal path looks sound, but the untested space accounting can block exports on nearly full drives, and verify can lose its report. I read the code but did not run the tests.",
+  "tree": "26fce7af80ead29feca21a2bb705b6d45901eaf5",
+  "version": 1
+}

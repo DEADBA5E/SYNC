@@ -1,0 +1,30 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "08cc5eddb52183d9d986d3779542827ea1e8d848",
+  "cost_usd": 1.1585747,
+  "findings": [
+    {
+      "file": "internal/drive/run.go",
+      "line": 85,
+      "message": "apply lists a foreign database in the receipt before copying starts. If a -force export is cancelled or the drive is pulled during the copy, the next plain export finds it in old.Files (plan.go:93), treats it as deadsync's own and replaces the rekordbox library without -force. The commit message says it stays protected; that only holds when makeRoom fails first, the one case 'forced but too small' tests. Foreign audio files listed by expect lose their protection the same way. Record that the old file is foreign, and test a stop during the copy.",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/drive/run.go",
+      "line": 51,
+      "message": "Run returns on an empty plan without removing a leftover PIONEER/.deadsync. The RemoveAll on line 65 isn't followed by a sync, so pulling the drive right after 'ready to play' can leave the folder there. Every later export with no changes then looks at every file again, which takes tens of seconds on a big FAT32 drive, until something changes. Remove the folder once the full listing finds nothing to do.",
+      "severity": "advice"
+    },
+    {
+      "file": "internal/drive/run.go",
+      "line": 127,
+      "message": "Free space is measured while staging files from a pulled-out export are still in PIONEER/.deadsync. Up to four partial audio files and staged databases count as used, so makeRoom can delete the old library's files early or report 'is too small' when the new files would fit. Empty the staging folder, but keep the folder itself as the marker, before measuring.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds deadsync export and verify, which write a CDB library to a USB drive incrementally and keep play histories and My Tags. Mostly sound from reading the code (no tests were run), but a -force export stopped while copying leaves a rekordbox library unprotected, contrary to the commit message.",
+  "tree": "601d262cc55babc0cfec8e9e16e26e66d55e1786",
+  "version": 1
+}

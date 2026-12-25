@@ -1,0 +1,18 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "6d892e3617d83a20ccf3ad83857b6020692ffcae",
+  "cost_usd": 1.2877109,
+  "findings": [
+    {
+      "file": "internal/library/names.go",
+      "line": 41,
+      "message": "The extension from path.Ext skips part(), so characters FAT rejects (or a trailing space) after the last dot reach the drive path and the copy fails. If the text after the last dot is over about 90 bytes and the base name is not empty, limit-len(tail) goes negative and s[cut] panics, so one oddly named track aborts the whole export. Sanitize the extension, treat an overlong one as part of the base name, and add TestNamer cases.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds deadsync, which exports a CDB library to a Pioneer-readable drive with a SQLite receipt, resumable copies, kept play histories and read-back verification. From reading the diff alone (no tests run, CDB and SQLite dependency sources not readable), I found no blocking problem, only one unhandled edge case in file naming.",
+  "tree": "649e98672986678aedd3ab17da0dd4a740d9ec48",
+  "version": 1
+}

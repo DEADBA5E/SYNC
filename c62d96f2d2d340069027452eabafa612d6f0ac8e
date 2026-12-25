@@ -1,0 +1,24 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "7883ffa496c5c225e6c310bc20a248f3ae01c603",
+  "cost_usd": 1.2056901,
+  "findings": [
+    {
+      "file": "internal/drive/run.go",
+      "line": 394,
+      "message": "export.pdb and exportExt.pdb are swapped in by separate renames. If the drive is pulled out between them, the new export.pdb sits beside tags that still have the old track ids. The next export builds its id map from the new export.pdb and passes the old tags through Retag, so My Tags silently move to the wrong tracks or are dropped. The unfinished state is detectable (staging folder, empty receipt key), but readTags doesn't check it.",
+      "severity": "advice"
+    },
+    {
+      "file": "internal/drive/run.go",
+      "line": 398,
+      "message": "Only databases in Publish get a receipt entry, so the exportExt.pdb that deadsync rewrites is never recorded. Verify only reads files in the receipt, so `verify` and `export -verify` report \"all correct\" even when the My Tag file was corrupted while it was written, although the help says everything deadsync wrote is read back.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds deadsync export and verify, which write a library to a drive, keep play histories and My Tags, and protect other programs' files after a stopped -force export. I found no blocking problem by reading the code; no tests were run. Two narrow gaps remain around exportExt.pdb.",
+  "tree": "c62d96f2d2d340069027452eabafa612d6f0ac8e",
+  "version": 1
+}

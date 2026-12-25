@@ -1,0 +1,30 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "aabc46be011b710823fe25dd1dc68533a9396492",
+  "cost_usd": 1.2235937,
+  "findings": [
+    {
+      "file": "internal/drive/run.go",
+      "line": 86,
+      "message": "Files are deleted while the receipt on the drive still lists them with valid keys; it is only rewritten after the loop. If the drive is pulled midway and the next export wants those tracks again (e.g. a subset export, then the whole library), Plan.trust counts them as present, so the databases point at missing audio and the export reports success. The renames at line 346 have the same window if the folder is renamed back. Save the receipt without these keys before removing or moving, and test it.",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/drive/run.go",
+      "line": 151,
+      "message": "makeRoom also deletes before the receipt is updated, and Run returns its error without saving. If one removal fails partway, files already removed stay listed with valid keys, and a later export that wants them trusts they are there. Blank the entries first, or save on this error path as the other steps do.",
+      "severity": "advice"
+    },
+    {
+      "file": "internal/drive/run.go",
+      "line": 125,
+      "message": "The space check doesn't count deadsync.json, only a fixed 4 MB spare. Each entry holds a path, a key and a SHA-256 (roughly 200 bytes), with several files per track, so a library of several thousand tracks can exceed the spare, and each save writes a new copy beside the old one. On a nearly full drive, saving then fails after the copying, although the check passed and old files could have been removed first.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds deadsync, which exports a CDB library to a USB drive for Pioneer/AlphaTheta players, verifies it, and keeps play histories and My Tags. The design is mostly careful, but an interrupted delete or move leaves a receipt that later exports wrongly trust. Reviewed by reading only: no tests were run, and the CDB module's source couldn't be read.",
+  "tree": "5644087c1ed1bba237568ca73af35c9c90c6f896",
+  "version": 1
+}

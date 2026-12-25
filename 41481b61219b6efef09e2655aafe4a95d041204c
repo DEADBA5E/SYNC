@@ -1,0 +1,42 @@
+{
+  "base": "cdd286e18c61c02b9685460210f3ef86447f5938",
+  "commit": "24ee1077d1a2248866dd847a9b01f72e103c5938",
+  "cost_usd": 1.0739467,
+  "findings": [
+    {
+      "file": "internal/drive/keep.go",
+      "line": 135,
+      "message": "pdb.Retag returns its partly modified clone along with the error, and it is stored in k.tags anyway. With -force (or an empty manifest key) keep() continues, sees tags != nil, and writes the damaged, half-renumbered exportExt.pdb back instead of deleting it. -force never repairs the drive, and every later export that replaces export.pdb fails again. Assign k.tags only when err is nil.",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/drive/plan.go",
+      "line": 125,
+      "message": "Exporting with a narrower -format deletes the other database with its play histories and My Tags. keep() only reads databases in p.Publish, so nothing is carried over, no loss is reported and -force isn't needed. For example, `-format onelibrary` after a `both` export erases what a CDJ-3000 on 3.22 recorded in export.pdb, although the help says histories on the drive are kept. Merge them, or warn or refuse without -force.",
+      "severity": "blocking"
+    },
+    {
+      "file": "internal/drive/keep.go",
+      "line": 219,
+      "message": "When only exportExt.pdb is unreadable, k.tables[db] is already filled, so export.pdb's histories are kept. Lost still gets export.pdb, so the user is told that its play histories and My Tags are lost. Without -force, the error likewise blames export.pdb's histories. Report the exportExt.pdb failure separately.",
+      "severity": "advice"
+    },
+    {
+      "file": "internal/drive/keep.go",
+      "line": 101,
+      "message": "sequenceNo is renumbered in the order rows arrive. pdb.Read sorts history_content by history and sequence, but rows from onelib.ReadFile are not sorted here. If they come back in any other order, the kept OneLibrary history is permanently reordered. Sort by history_id and sequenceNo before renumbering.",
+      "severity": "advice"
+    },
+    {
+      "file": "internal/command/export_test.go",
+      "line": 242,
+      "message": "No export test puts an exportExt.pdb on the drive; only pdb.Retag is unit tested. Carrying it over, deleting it when export.pdb can't be read, and handling a damaged one with and without -force are untested, so the write-back of a damaged file goes unnoticed.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Adds the deadsync exporter and verifier, and carries play histories and My Tags over to replaced databases. Two paths lose or corrupt that data: a damaged exportExt.pdb is written back even with -force, and changing -format silently deletes a database with its histories. The onelib module source was not readable, so its behavior was not checked.",
+  "tree": "41481b61219b6efef09e2655aafe4a95d041204c",
+  "version": 1
+}
