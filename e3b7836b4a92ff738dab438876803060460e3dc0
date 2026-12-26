@@ -1,0 +1,11 @@
+{
+  "base": "360d3545fa80e8f2f9ae483b186661acd2027fcc",
+  "commit": "6ce9cafe56b451e49efea9a47c2b30bff12266be",
+  "cost_usd": 0.6353823999999999,
+  "findings": [],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Moves the old My Tags file aside before replacing export.pdb, recovers the matching tags from the staging folder after an interrupted or failed swap, and makes verify check exportExt.pdb. I traced the interruption points and recovery paths by reading the code and found no problems; I did not run the tests.",
+  "tree": "e3b7836b4a92ff738dab438876803060460e3dc0",
+  "version": 1
+}
