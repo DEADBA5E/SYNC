@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/DEADBA5E/CDB/onelib"
@@ -265,6 +266,20 @@ func (r rig) tagged(ids map[any]string) (out []string) {
 	return out
 }
 
+// ! numbered finds the path of each track by its number in the drive's export.pdb.
+func (r rig) numbered() map[any]string {
+	r.t.Helper()
+	b, err := os.ReadFile(r.on(pdb.Path))
+	require.NoError(r.t, err)
+	t, err := pdb.Read(b)
+	require.NoError(r.t, err)
+	out := map[any]string{}
+	for _, row := range t.Tables["content"].Rows {
+		out[row["content_id"]] = row["path"].(string)
+	}
+	return out
+}
+
 func played(t onelib.Tables) map[string][]string {
 	paths, names := map[any]string{}, map[any]string{}
 	for _, r := range t.Tables["content"].Rows {
@@ -453,18 +468,37 @@ func TestKeep(t *testing.T) {
 				r.export("-n")
 				require.NoFileExists(t, r.on(pdb.ExtPath))
 				r.export("-verify")
-				b, err := os.ReadFile(r.on(pdb.Path))
-				require.NoError(t, err)
-				now, err := pdb.Read(b)
-				require.NoError(t, err)
-				ids := map[any]string{}
-				for _, row := range now.Tables["content"].Rows {
-					ids[row["content_id"]] = row["path"].(string)
-				}
-				require.Equal(t, []string{three}, r.tagged(ids))
+				require.Equal(t, []string{three}, r.tagged(r.numbered()))
 				require.NoDirExists(t, r.on(staging))
 			})
 		}
+	})
+	t.Run("a swap that fails", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("writes a drive three times")
+		}
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		r.play()
+		old, err := os.ReadFile(r.on(pdb.Path))
+		require.NoError(t, err)
+		require.NoError(t, os.Remove(filepath.Join(r.music, "House/one.wav")))
+		r.change(`UPDATE cues SET time_ms = time_ms + 1`)
+		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true})
+		require.NoError(t, err)
+		var once sync.Once
+		require.Error(t, p.Run(t.Context(), func(int64, int64, string) {
+			once.Do(func() {
+				require.NoError(t, os.Remove(r.on(pdb.Path)))
+				r.write(r.on(pdb.Path+"/in the way"), "mine")
+			})
+		}))
+		require.NoFileExists(t, r.on(pdb.ExtPath))
+		require.NoError(t, os.RemoveAll(r.on(pdb.Path)))
+		require.NoError(t, os.WriteFile(r.on(pdb.Path), old, 0o644))
+		r.export("-verify")
+		require.Equal(t, []string{three}, r.tagged(r.numbered()))
 	})
 	t.Run("one of two copies", func(t *testing.T) {
 		t.Parallel()

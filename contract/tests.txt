@@ -40,6 +40,7 @@ github.com/DEADBA5E/SYNC/internal/command
     a database that isn't wanted [slow]
       OneLibrary
       PDB
+    a swap that fails [slow]
     after a stopped export
     another program's files after a stop
     damaged tags
