@@ -1,0 +1,18 @@
+{
+  "base": "360d3545fa80e8f2f9ae483b186661acd2027fcc",
+  "commit": "62a4d0b4166817c96eede6a4ac7e64d446f294c6",
+  "cost_usd": 0.6663116,
+  "findings": [
+    {
+      "file": "internal/drive/run.go",
+      "line": 449,
+      "message": "No test covers swapAll's ordering or the r.swapping path that keeps the staging folder when a swap fails. The \"pulled out\" tests build the staging state by hand after a finished export, so they would still pass if the old tags were no longer moved away first, or if Run deleted the staging folder (the only copy of the tags) after a failed swap. Make a swap fail during Run, then assert that exportExt.pdb is absent, the staging folder remains, and the next export restores the tags.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-opus-5-6 claude-haiku-5-5",
+  "summary": "The export now moves the old My Tags aside before swapping in a new export.pdb, recovers stray tags on the next run, and lets verify check exportExt.pdb. I traced each point where the drive could be pulled and found no incorrect behavior. The one gap is that the swap order itself is untested.",
+  "tree": "d284d4cac7b53e232f02026689086a182a0880b9",
+  "version": 1
+}
