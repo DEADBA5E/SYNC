@@ -33,6 +33,7 @@ const (
 	contentLink     = 788224
 	coverFolders    = 256
 	coverNumbers    = 1 << 24
+	databaseVersion = "2"
 )
 
 // ! A File belongs on the drive. Key changes when its content does. It is copied from Source, or made by
@@ -365,9 +366,11 @@ func (l *loader) identify() {
 	}
 }
 
-// ! Key changes when the databases made from these tables would, except for the day they are made.
+// ! Key changes when the databases made from these tables would, except for the day they are made. A change to how they
+// ! are written needs a new databaseVersion, so that drives get it too.
 func (e Export) Key() (string, error) {
 	h := sha256.New()
+	h.Write([]byte(databaseVersion))
 	enc := json.NewEncoder(h)
 	for _, name := range slices.Sorted(maps.Keys(e.Tables.Tables)) {
 		for _, r := range e.Tables.Tables[name].Rows {

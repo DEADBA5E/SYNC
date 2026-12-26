@@ -169,6 +169,7 @@ func TestExport(t *testing.T) {
 		seen := map[any]bool{}
 		for _, row := range r.tables().Tables["content"].Rows {
 			require.Equal(t, []any{int64(41), int64(788224)}, []any{row["analysedBits"], row["contentLink"]})
+			require.Equal(t, []any{int64(1), int64(1)}, []any{row["isHotCueAutoLoadOn"], row["isKuvoDeliverStatusOn"]})
 			require.Positive(t, row["masterContentId"])
 			require.Positive(t, row["masterDbId"])
 			seen[row["masterContentId"]] = true
