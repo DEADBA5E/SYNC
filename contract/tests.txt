@@ -4,13 +4,21 @@ github.com/DEADBA5E/SYNC/anlz_test
     rekordbox
       hard coded
       long
+  TestRekordbox
+    files
+      2EX
+      DAT
+      EXT
   TestRewrite
     colors
     cues
+    loop
+    phrases
     rejects
       cut short
       extension
       other file
+    seek table
     silence
     tags
       2EX
@@ -19,11 +27,14 @@ github.com/DEADBA5E/SYNC/anlz_test
 github.com/DEADBA5E/SYNC/internal/command
   TestExport
     analysis changed [slow]
+    cues
     drive pulled out
+    ids
     one database
     only a plan
     part of a library
     playlist
+    playlist folders
     protects [slow]
       another file
       another library
@@ -108,8 +119,10 @@ github.com/DEADBA5E/SYNC/internal/library
       reserved
 github.com/DEADBA5E/SYNC/pdb_test
   TestBuild
+    every field
     histories
     long title
+    names
     no room for a comment
     rows
       many
@@ -120,6 +133,10 @@ github.com/DEADBA5E/SYNC/pdb_test
       cut short
       empty
       noise
+  TestRekordbox
+    page chains
+    tables
+    track text
   TestRetag
     follows tracks
     rejects other files

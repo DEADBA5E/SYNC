@@ -13,7 +13,9 @@ import (
 	"image/jpeg"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	cdb "github.com/DEADBA5E/CDB"
 	"github.com/DEADBA5E/CDB/folder"
@@ -156,6 +158,13 @@ func picture() ([]byte, error) {
 	var b bytes.Buffer
 	err := jpeg.Encode(&b, img, nil)
 	return b.Bytes(), errors.Wrap(err, "fixture")
+}
+
+// ! Rekordbox is the folder of a drive that rekordbox wrote, which CDB has for its own tests: one track with
+// ! artwork, four hot cues, two playlists and both databases, but no audio.
+func Rekordbox(ctx context.Context) (string, error) {
+	dir, err := exec.CommandContext(ctx, "go", "list", "-m", "-f", "{{.Dir}}", "github.com/DEADBA5E/CDB").Output()
+	return filepath.Join(strings.TrimSpace(string(dir)), "testdata", "wired"), errors.Wrap(err, "fixture")
 }
 
 // ! Tracks saves click tracks of a second each under these names.

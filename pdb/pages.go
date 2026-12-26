@@ -204,12 +204,13 @@ func (p *page) writeIndex(b []byte) {
 	if !special {
 		return
 	}
-	le.PutUint16(b[0x20:], 1)
-	le.PutUint16(b[0x22:], 0)
 	le.PutUint16(b[0x26:], 1)
-	entry := uint32(0x13)
-	if p.table == info {
-		entry = 0x143
+	entry := p.next << 3
+	if p.table == tracks {
+		const flags = 3
+		le.PutUint16(b[0x20:], 1)
+		le.PutUint16(b[0x22:], 0)
+		entry |= flags
 	}
 	copy(heap[16:], numbers(0x1fff0001, entry))
 }

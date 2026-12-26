@@ -1,11 +1,13 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -147,6 +149,55 @@ func TestExport(t *testing.T) {
 			order = append(order, got["content"].Rows[e["content_id"].(int64)-1]["path"])
 		}
 		require.Equal(t, []any{"/Contents/Techno/three.wav", "/Contents/House/one.wav"}, order)
+	})
+	t.Run("cues", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.change(`UPDATE cues SET comment = 'Drop', color_id = 3, loop_time_ms = 9000, time_ms = 8000 WHERE hot_cue = 5`)
+		r.export()
+		b, err := os.ReadFile(r.on(strings.TrimSuffix(r.tables().Tables["content"].Rows[0]["analysisDataFilePath"].(string), "DAT") + "EXT"))
+		require.NoError(t, err)
+		at := bytes.Index(b, []byte("PCP2\x00\x00\x00\x10\x00\x00\x00\x64\x00\x00\x00\x04"))
+		require.Positive(t, at, "rekordbox saves hot cue D as 5, and players read it as 4")
+		require.Equal(t, []byte{2, 0, 0x03, 0xe8, 0, 0, 0x1f, 0x40, 0, 0, 0x23, 0x28, 3}, b[at+0x10:at+0x1d])
+		require.True(t, bytes.HasPrefix(b[at+0x2c:], []byte("\x00D\x00r\x00o\x00p\x00\x00")))
+	})
+	t.Run("ids", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		seen := map[any]bool{}
+		for _, row := range r.tables().Tables["content"].Rows {
+			require.Equal(t, []any{int64(41), int64(788224)}, []any{row["analysedBits"], row["contentLink"]})
+			require.Positive(t, row["masterContentId"])
+			require.Positive(t, row["masterDbId"])
+			seen[row["masterContentId"]] = true
+		}
+		require.Len(t, seen, 3)
+	})
+	t.Run("playlist folders", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.write(filepath.Join(r.music, "Sets/A.m3u8"), "../House/one.wav\n")
+		r.write(filepath.Join(r.music, "Sets/B.m3u8"), "../House/two.wav\n")
+		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		r.change(`INSERT INTO catalog_playlists (catalog_uuid, kind, name, position, uuid) SELECT catalog_uuid, 'folder', 'Sets', 9, 'sets' FROM catalog_playlists LIMIT 1`)
+		r.change(`UPDATE catalog_playlists SET parent_uuid = 'sets' WHERE name IN ('A', 'B')`)
+		r.export()
+		type list struct{ attribute, parent, place any }
+		names, got := map[any]string{int64(0): ""}, map[string]list{}
+		rows := r.tables().Tables["playlist"].Rows
+		for _, row := range rows {
+			names[row["playlist_id"]] = row["name"].(string)
+		}
+		for _, row := range rows {
+			got[row["name"].(string)] = list{attribute: row["attribute"], parent: names[row["playlist_id_parent"]], place: row["sequenceNo"]}
+		}
+		require.Equal(t, "Sets", got["A"].parent)
+		require.Equal(t, "Sets", got["B"].parent)
+		require.Equal(t, int64(1), got["Sets"].attribute)
+		require.NotEqual(t, got["A"].place, got["B"].place)
+		require.NotEqual(t, got["Set"].place, got["Sets"].place)
 	})
 	t.Run("part of a library", func(t *testing.T) {
 		t.Parallel()

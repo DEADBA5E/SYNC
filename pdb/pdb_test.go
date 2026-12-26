@@ -1,10 +1,14 @@
 package pdb_test
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/DEADBA5E/CDB/onelib"
 	"github.com/stretchr/testify/require"
@@ -60,6 +64,118 @@ func rows(t *testing.T, b []byte) map[uint32]int {
 	return out
 }
 
+// ! live has the rows of a table that aren't deleted, each up to the next row.
+func live(t *testing.T, b []byte, table int) (out [][]byte) {
+	t.Helper()
+	const group, header, page = 0x24, 0x28, 4096
+	le := binary.LittleEndian
+	span := b[28+16*table:]
+	for at, last := le.Uint32(span[8:]), le.Uint32(span[12:]); ; {
+		p := b[at*page:][:page]
+		if p[0x1b]&0x40 == 0 {
+			slots, end := int(le.Uint32(p[0x18:])&0x1fff), int(le.Uint16(p[0x1e:]))
+			require.Equal(t, page-header-end-2*slots-4*((slots+15)/16), int(le.Uint16(p[0x1c:])), "free space")
+			starts := make([]int, slots+1)
+			starts[slots] = end
+			for i := range slots {
+				starts[i] = int(le.Uint16(p[page-i/16*group-6-2*(i%16):]))
+			}
+			for i := range slots {
+				if le.Uint16(p[page-i/16*group-4:])&(1<<(i%16)) != 0 {
+					out = append(out, p[header+starts[i]:header+starts[i+1]])
+				}
+			}
+		}
+		if at == last {
+			return out
+		}
+		at = le.Uint32(p[12:])
+	}
+}
+
+func str(b []byte) string {
+	n := int(binary.LittleEndian.Uint16(b[1:]))
+	switch {
+	case b[0]&1 == 1:
+		return string(b[1 : b[0]>>1])
+	case b[0] == 0x40:
+		return string(b[4:n])
+	case b[4] == 3:
+		return string(b[5 : n-1])
+	}
+	var u []uint16
+	for i := 4; i < n; i += 2 {
+		u = append(u, binary.LittleEndian.Uint16(b[i:]))
+	}
+	return string(utf16.Decode(u))
+}
+
+func trackText(row []byte) []string {
+	out := make([]string, 21)
+	for i := range out {
+		out[i] = str(row[binary.LittleEndian.Uint16(row[0x5e+2*i:]):])
+	}
+	return out
+}
+
+// ! TestRekordbox builds a PDB out of the OneLibrary that rekordbox wrote, and compares it with the PDB that
+// ! rekordbox wrote beside it.
+func TestRekordbox(t *testing.T) {
+	dir, err := fixture.Rekordbox(t.Context())
+	require.NoError(t, err)
+	want, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(pdb.Path)))
+	require.NoError(t, err)
+	in, err := onelib.ReadFile(t.Context(), filepath.Join(dir, onelib.LibraryPath))
+	require.NoError(t, err)
+	in.Tables["image"].Rows[0]["path"] = "/PIONEER/Artwork/00001/a1.jpg"
+	got, err := pdb.Build(in)
+	require.NoError(t, err)
+	t.Run("tables", func(t *testing.T) {
+		const rowNumber, tables, tracks = 2, 20, 0
+		for table := range tables {
+			w, g := live(t, want, table), live(t, got, table)
+			require.Len(t, g, len(w), "table %d", table)
+			for i := range w {
+				w[i], g[i] = bytes.TrimRight(w[i], "\x00"), bytes.TrimRight(g[i], "\x00")
+				if table == tracks {
+					w[i], g[i] = w[i][:0x5e], g[i][:0x5e]
+				}
+				if table == 19 {
+					w[i][rowNumber], g[i][rowNumber] = 0, 0
+					w[i][9] = 0
+				}
+				require.Equal(t, w[i], g[i], "row %d of table %d", i, table)
+			}
+		}
+	})
+	t.Run("track text", func(t *testing.T) {
+		w, g := trackText(live(t, want, 0)[0]), trackText(live(t, got, 0)[0])
+		require.Equal(t, []string{"3", "3", "4"}, w[2:5])
+		copy(w[2:5], []string{"", "", ""})
+		require.Equal(t, w, g)
+	})
+	t.Run("page chains", func(t *testing.T) {
+		const header, page = 0x28, 4096
+		spares := map[uint32]bool{}
+		require.Equal(t, len(want), len(got))
+		for table := range 20 {
+			at := 28 + 16*table
+			require.Equal(t, want[at+8:at+16], got[at+8:at+16], "table %d", table)
+			le := binary.LittleEndian
+			first, last, spare := int(le.Uint32(got[at+8:])), int(le.Uint32(got[at+12:])), le.Uint32(got[at+4:])
+			end := page
+			// ! rekordbox notes in these two that it deleted rows since, which a new PDB never has
+			if table == 17 || table == 18 {
+				end = header + 3*4
+			}
+			require.Equal(t, want[first*page+header:first*page+end], got[first*page+header:first*page+end], "index of table %d", table)
+			require.Equal(t, spare, le.Uint32(got[last*page+12:]), "table %d", table)
+			require.False(t, spares[spare], "table %d shares its next page", table)
+			spares[spare] = true
+		}
+	})
+}
+
 func TestBuild(t *testing.T) {
 	t.Run("rows", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -72,6 +188,8 @@ func TestBuild(t *testing.T) {
 				require.NoError(t, err)
 				got := rows(t, b)
 				require.Equal(t, []int{n, 1, 1, n, 1, 1}, []int{got[0], got[2], got[7], got[8], got[13], got[19]})
+				first := int(binary.LittleEndian.Uint32(b[28+16*19+8:]))
+				require.Equal(t, uint32(first+1)<<3, binary.LittleEndian.Uint32(b[4096*first+0x3c:]), "the index of the last table points at its own page")
 				back, err := pdb.Read(b)
 				require.NoError(t, err)
 				require.Len(t, back.Tables["content"].Rows, n)
@@ -82,6 +200,80 @@ func TestBuild(t *testing.T) {
 					}, r)
 				}
 			})
+		}
+	})
+	t.Run("every field", func(t *testing.T) {
+		numbers := map[int]string{
+			0x08: "samplingRate", 0x0c: "artist_id_composer", 0x10: "fileSize", 0x14: "masterContentId", 0x18: "masterDbId", 0x1c: "image_id", 0x20: "key_id",
+			0x24: "artist_id_originalArtist", 0x28: "label_id", 0x2c: "artist_id_remixer", 0x30: "bitrate", 0x34: "trackNo", 0x38: "bpmx100", 0x3c: "genre_id",
+			0x40: "album_id", 0x44: "artist_id_artist", 0x48: "content_id",
+		}
+		small := map[int]string{0x4c: "discNo", 0x4e: "djPlayCount", 0x50: "releaseYear", 0x52: "bitDepth", 0x54: "length"}
+		words := map[int]string{0: "isrc", 11: "releaseDate", 12: "subtitle", 14: "analysisDataFilePath", 16: "djComment", 17: "title", 19: "fileName", 20: "path"}
+		in := tables(1, "")
+		r := in.Tables["content"].Rows[0]
+		for at, name := range numbers {
+			r[name] = int64(70000 + at)
+		}
+		for at, name := range small {
+			r[name] = int64(700 + at)
+		}
+		want := make([]string, 21)
+		for i, name := range words {
+			want[i] = name + " text"
+			r[name] = want[i]
+		}
+		want[6], want[7], want[10], want[15] = "ON", "ON", "2026-12-26", "2026-12-26"
+		r["color_id"], r["dateAdded"], r["fileType"], r["isHotCueAutoLoadOn"], r["isKuvoDeliverStatusOn"], r["rating"] = int64(3), "2026-12-26", int64(11), int64(1), int64(1), int64(5)
+		b, err := pdb.Build(in)
+		require.NoError(t, err)
+		got := live(t, b, 0)[0]
+		for at, name := range numbers {
+			require.Equal(t, uint32(70000+at), binary.LittleEndian.Uint32(got[at:]), name)
+		}
+		for at, name := range small {
+			require.Equal(t, uint16(700+at), binary.LittleEndian.Uint16(got[at:]), name)
+		}
+		require.Equal(t, []byte{3, 5, 11}, got[0x58:0x5b])
+		require.Equal(t, want, trackText(got))
+	})
+	t.Run("names", func(t *testing.T) {
+		const albums, artists, colors, folders, genres, keys, labels = 3, 2, 6, 7, 1, 5, 4
+		in := tables(0, "")
+		for table, rows := range map[string][]onelib.Row{
+			"album":    {{"album_id": int64(70001), "artist_id": int64(70002), "name": "Post"}},
+			"artist":   {{"artist_id": int64(70002), "name": "Björk"}},
+			"color":    {{"color_id": int64(3), "name": "Orange"}},
+			"genre":    {{"genre_id": int64(70003), "name": "House"}},
+			"key":      {{"key_id": int64(4), "name": "Am"}},
+			"label":    {{"label_id": int64(70005), "name": "One Little Indian"}},
+			"playlist": {{"attribute": int64(1), "name": "Folder", "playlist_id": int64(6), "sequenceNo": int64(0)}, {"attribute": int64(0), "name": "Set", "playlist_id": int64(7), "playlist_id_parent": int64(6), "sequenceNo": int64(2)}},
+		} {
+			in.Tables[table] = &onelib.Table{Rows: rows}
+		}
+		b, err := pdb.Build(in)
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			ids   []uint32
+			name  string
+			row   int
+			table int
+			text  int
+		}{
+			{ids: []uint32{0x80, 0, 70002, 70001, 0}, name: "Post", table: albums, text: 0x16},
+			{ids: []uint32{0x60, 70002}, name: "Björk", table: artists, text: 10},
+			{ids: []uint32{0, 3 | 3<<8}, name: "Orange", table: colors, text: 8},
+			{ids: []uint32{70003}, name: "House", table: genres, text: 4},
+			{ids: []uint32{4, 4}, name: "Am", table: keys, text: 8},
+			{ids: []uint32{70005}, name: "One Little Indian", table: labels, text: 4},
+			{ids: []uint32{0, 0, 0, 6, 1}, name: "Folder", table: folders, text: 20},
+			{ids: []uint32{6, 0, 2, 7, 0}, name: "Set", row: 1, table: folders, text: 20},
+		} {
+			got := live(t, b, tc.table)[tc.row]
+			for i, id := range tc.ids {
+				require.Equal(t, id, binary.LittleEndian.Uint32(got[4*i:]), "%s at %d", tc.name, 4*i)
+			}
+			require.Equal(t, tc.name, str(got[tc.text:]))
 		}
 	})
 	t.Run("histories", func(t *testing.T) {
