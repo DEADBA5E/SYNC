@@ -1,0 +1,30 @@
+{
+  "base": "c989882d9e30b6f108e0f53fe6ae6be0b7ea5a3e",
+  "commit": "7fa5fd2ad95f9fbdfee9845bc328da928d2cc444",
+  "cost_usd": 0.5259227,
+  "findings": [
+    {
+      "file": "pdb/pages.go",
+      "line": 208,
+      "message": "Drives exported before this commit keep the wrong index entry. `Plan.databases` (internal/drive/plan.go:169) republishes export.pdb only when `Export.Key()` changes, and that key hashes only the table rows, with no writer version like `analysisVersion` for analysis files. Exporting an unchanged library therefore reports nothing to do and leaves the bad file. Add a database version to the key and bump it here.",
+      "severity": "blocking"
+    },
+    {
+      "file": "pdb/pdb.go",
+      "line": 232,
+      "message": "Hot cue autoload was always written as \"ON\" and is now written only when `isHotCueAutoLoadOn` is nonzero, so a track whose column is 0, NULL or missing loses the flag. Nothing in this repository sets that column, so it depends on what `onelib.FromCDB` fills in, which I couldn't read. No export test checks it; add one that covers a normal library, so players don't silently stop autoloading hot cues.",
+      "severity": "advice"
+    },
+    {
+      "file": "7fa5fd2",
+      "line": 0,
+      "message": "The message mentions the KUVO flag but not that hot cue autoload now follows the library instead of always being on. That can change what a DJ sees on the player, so the release note should say it.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-opus-5-6 claude-haiku-5-5",
+  "summary": "Corrects the index entry of the info table in export.pdb, takes the KUVO and hot cue autoload flags from the library, and adds tests against a drive that rekordbox wrote. The new output looks right, but drives that were already exported won't get the fix until their library changes.",
+  "tree": "be22492addca66cc83c86bb686cfbc52c7e1c573",
+  "version": 1
+}
