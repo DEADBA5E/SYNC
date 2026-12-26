@@ -1,0 +1,18 @@
+{
+  "base": "797c81a739ef9f1d36c3eefe37894626c7d653b3",
+  "commit": "360d3545fa80e8f2f9ae483b186661acd2027fcc",
+  "cost_usd": 0.35876149999999996,
+  "findings": [
+    {
+      "file": "360d354",
+      "line": 0,
+      "message": "The title lacks the `area: summary` form AGENTS.md requires, and the message has no body. Readers can't tell that earlier exports left stale analysis files on the drive when the VBR table changed, or when analysis data without a stored checksum changed. Something like `internal/library: ...` with a sentence on that would fix it.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Export now rewrites an analysis file when its data changes without a stored sha256, or when its VBR table changes. The key now covers the data and VBR inputs that Rewrite uses, and I found no correctness problems from reading the code; I did not run the tests.",
+  "tree": "41acd5625a9017454d382812ea98d2e8dc1d6c36",
+  "version": 1
+}
