@@ -53,6 +53,7 @@ const (
 	strISRC        = 0
 	strMix         = 12
 	strReleased    = 11
+	strShared      = 6
 	strTitle       = 17
 	trackStrings   = 21
 	trackStringsV3 = 3
@@ -228,7 +229,11 @@ func trackText(r onelib.Row, room int) (strs [][]byte, ok bool) {
 		for i := range strs {
 			strs[i] = encode("")
 		}
-		strs[strAutoload] = encode("ON")
+		for i, col := range map[int]string{strShared: "isKuvoDeliverStatusOn", strAutoload: "isHotCueAutoLoadOn"} {
+			if u32(r[col]) != 0 {
+				strs[i] = encode("ON")
+			}
+		}
 		for i, col := range map[int]string{
 			strAdded: "dateAdded", strReleased: "releaseDate", strMix: "subtitle", strAnalyzed: "dateAdded", strTitle: "title", strFileName: "fileName",
 		} {
