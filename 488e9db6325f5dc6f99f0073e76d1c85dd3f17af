@@ -1,0 +1,18 @@
+{
+  "base": "c989882d9e30b6f108e0f53fe6ae6be0b7ea5a3e",
+  "commit": "edcefad316a3137fcb0213b30840a26b56662463",
+  "cost_usd": 0.7120225,
+  "findings": [
+    {
+      "file": "internal/library/library.go",
+      "line": 373,
+      "message": "No test covers the headline behavior: a drive whose receipt holds a database key from an older version gets both databases replaced once, with audio and analysis files left alone. If databaseVersion were dropped from Key, every test here would likely still pass and old drives would silently keep the wrong export.pdb. An export test could alter the database keys in PIONEER/deadsync.db, then check that the next export rewrites the databases with 0 files to write and the one after leaves them alone.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Points the index of the last export.pdb table at its own page, writes the KUVO and autoload flags from the library, and versions the database key so existing drives get rebuilt databases once. From reading the code it looks safe (I did not run the tests); only the upgrade path lacks a test.",
+  "tree": "488e9db6325f5dc6f99f0073e76d1c85dd3f17af",
+  "version": 1
+}
