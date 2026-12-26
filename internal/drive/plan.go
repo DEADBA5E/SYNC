@@ -18,6 +18,7 @@ import (
 
 const (
 	contents    = "Contents"
+	oldTagsPath = stagingPath + "/exportExt.old"
 	stagingPath = "PIONEER/.deadsync"
 )
 
@@ -53,6 +54,7 @@ type Plan struct {
 	onDrive map[string]int64
 	root    string
 	space   Space
+	tags    string
 }
 
 func (p Plan) Empty() bool { return len(p.Copy)+len(p.Delete)+len(p.Moves)+len(p.Publish) == 0 }
@@ -89,6 +91,9 @@ func NewPlan(ctx context.Context, root string, e library.Export, o Options) (Pla
 	}
 	if err != nil {
 		return Plan{}, err
+	}
+	if p.tags = strayTags(root); p.tags != "" {
+		onDrive[library.Fold(pdb.ExtPath)] = onDrive[library.Fold(p.tags)]
 	}
 	p.onDrive = onDrive
 	for _, db := range databases {
@@ -155,7 +160,13 @@ func (p *Plan) databases(onDrive map[string]int64, wanted map[string]bool, o Opt
 		}
 		id := library.Fold(db.path)
 		wanted[id] = true
-		if _, there := onDrive[id]; !there || p.old.Files[db.path].Key != p.key {
+		_, there := onDrive[id]
+		if db.path == pdb.Path {
+			tags, listed := p.old.Files[pdb.ExtPath]
+			_, tagged := onDrive[library.Fold(pdb.ExtPath)]
+			there = there && !(tagged && listed && tags.damaged())
+		}
+		if !there || p.old.Files[db.path].Key != p.key {
 			p.Publish = append(p.Publish, db.path)
 		}
 	}

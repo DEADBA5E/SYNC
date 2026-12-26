@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/DEADBA5E/SYNC/internal/library"
+	"github.com/DEADBA5E/SYNC/pdb"
 )
 
 const readers = 2
@@ -87,7 +88,12 @@ func Verify(ctx context.Context, root string, progress Progress) (Report, error)
 	if !broken {
 		return report, nil
 	}
-	return report, errors.Wrap(errors.CombineErrors(m.write(ctx, root), os.RemoveAll(local(root, stagingPath))), "the drive can't be marked for repair")
+	stopped := unfinished(root)
+	err = m.write(ctx, root)
+	if !stopped {
+		err = errors.CombineErrors(err, os.RemoveAll(local(root, stagingPath)))
+	}
+	return report, errors.Wrap(err, "the drive can't be marked for repair")
 }
 
 func check(ctx context.Context, root, file string, m manifest) (problem string, n int64, err error) {
@@ -107,6 +113,16 @@ func check(ctx context.Context, root, file string, m manifest) (problem string, 
 	}
 	if !slices.Contains(databases, file) {
 		return "differs from what was copied", n, nil
+	}
+	if file == pdb.ExtPath {
+		b, err := os.ReadFile(local(root, file))
+		if err == nil {
+			_, err = pdb.Retag(b, nil)
+		}
+		if err != nil {
+			return "can't be read: " + err.Error(), n, nil
+		}
+		return "", n, nil
 	}
 	refs, err := references(ctx, local(root, file), file)
 	if err != nil {

@@ -137,9 +137,26 @@ func (k *keeper) read(ctx context.Context, root, db string) error {
 	return nil
 }
 
+// ! strayTags finds the My Tags that belong to the export.pdb on a drive that was pulled out while both were replaced.
+// ! The new export.pdb is only gone from the staging folder once it is in place.
+func strayTags(root string) string {
+	there := func(file string) bool {
+		_, err := os.Stat(local(root, file))
+		return err == nil
+	}
+	file := stagingPath + "/" + path.Base(pdb.ExtPath)
+	if there(stagingPath + "/" + path.Base(pdb.Path)) {
+		file = oldTagsPath
+	}
+	if there(pdb.ExtPath) || !there(file) {
+		return ""
+	}
+	return file
+}
+
 // ! readTags takes the My Tags of an export.pdb that was read before.
-func (k *keeper) readTags(root string) error {
-	ext, err := os.ReadFile(local(root, pdb.ExtPath))
+func (k *keeper) readTags(root, file string) error {
+	ext, err := os.ReadFile(local(root, file))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -248,8 +265,8 @@ func (p *Plan) keep(ctx context.Context, force bool) error {
 		}
 	}
 	if slices.Contains(p.Publish, pdb.Path) {
-		if err := p.keeper.readTags(p.root); err != nil {
-			if err := lose(pdb.ExtPath, expendable(pdb.Path), err); err != nil {
+		if err := p.keeper.readTags(p.root, cmp.Or(p.tags, pdb.ExtPath)); err != nil {
+			if err := lose(pdb.ExtPath, expendable(pdb.Path) || expendable(pdb.ExtPath), err); err != nil {
 				return err
 			}
 			p.Delete = append(p.Delete, pdb.ExtPath)
