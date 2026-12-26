@@ -41,6 +41,7 @@ type runner struct {
 	plan     Plan
 	progress Progress
 	saved    time.Time
+	swapping bool
 	total    int64
 }
 
@@ -48,6 +49,11 @@ type runner struct {
 // ! and a stopped run picks up where it was. The staging folder is there for as long as the receipt may be wrong
 // ! about what is on the drive, so a plan doesn't trust the receipt of a drive that was pulled out.
 func (p Plan) Run(ctx context.Context, progress Progress) error {
+	if p.tags != "" {
+		if err := errors.CombineErrors(os.Rename(local(p.root, p.tags), local(p.root, pdb.ExtPath)), syncDrive(p.root)); err != nil {
+			return errors.Wrap(err, "drive")
+		}
+	}
 	if p.Empty() {
 		return errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive")
 	}
@@ -65,6 +71,9 @@ func (p Plan) Run(ctx context.Context, progress Progress) error {
 	err := r.apply(ctx)
 	if saving := errors.CombineErrors(r.save(ctx), syncDrive(p.root)); saving != nil {
 		return errors.CombineErrors(err, saving)
+	}
+	if r.swapping {
+		return err
 	}
 	return errors.CombineErrors(err, errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive"))
 }
@@ -402,8 +411,7 @@ func (r *runner) build(ctx context.Context) error {
 	return nil
 }
 
-// ! publish puts the databases beside the old ones first. Swapping them in then takes no time, which matters because
-// ! My Tags are in another file than the tracks they belong to.
+// ! publish puts the databases beside the old ones first, so swapping them in takes no time.
 func (r *runner) publish(ctx context.Context) error {
 	staged := slices.Sorted(maps.Keys(r.made))
 	entries := map[string]entry{}
@@ -429,15 +437,38 @@ func (r *runner) publish(ctx context.Context) error {
 	if err := r.save(ctx); err != nil {
 		return err
 	}
+	if err := r.swapAll(staged); err != nil {
+		return err
+	}
+	maps.Copy(r.manifest.Files, entries)
+	return r.save(ctx)
+}
+
+// ! swapAll takes the old My Tags away first, so a drive that is pulled out never has tags on the wrong tracks. The
+// ! staging folder holds them until everything is in place, also if a swap fails.
+func (r *runner) swapAll(staged []string) error {
+	r.swapping = true
+	if r.made[pdb.Path] != nil {
+		err := os.Rename(local(r.plan.root, pdb.ExtPath), local(r.plan.root, oldTagsPath))
+		if err == nil {
+			err = syncDrive(r.plan.root)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.Wrap(err, "drive")
+		}
+	}
 	for _, db := range staged {
 		if err := r.swap(db, path.Base(db)); err != nil {
 			return err
 		}
+		if db == pdb.Path && r.made[pdb.ExtPath] != nil {
+			if err := syncDrive(r.plan.root); err != nil {
+				return errors.Wrap(err, "drive")
+			}
+		}
 	}
-	for _, db := range r.plan.Publish {
-		r.manifest.Files[db] = entries[db]
-	}
-	return r.save(ctx)
+	r.swapping = false
+	return nil
 }
 
 func build(ctx context.Context, db string, t onelib.Tables) ([]byte, error) {

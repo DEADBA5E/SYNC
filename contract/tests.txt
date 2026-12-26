@@ -40,10 +40,16 @@ github.com/DEADBA5E/SYNC/internal/command
     a database that isn't wanted [slow]
       OneLibrary
       PDB
+    a swap that fails [slow]
     after a stopped export
     another program's files after a stop
     damaged tags
+    damaged tags found by verify [slow]
     one of two copies
+    pulled out while tags were swapped [slow]
+      after the new PDB
+      after the new PDB and nothing else to do
+      before the new PDB
     the order of a history
     unless it can't be read
     what players added [slow]
