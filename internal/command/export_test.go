@@ -11,15 +11,15 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/DEADBA5E/CDB/cdbtest"
 	"github.com/DEADBA5E/CDB/onelib"
+	"github.com/DEADBA5E/CDB/pdb"
 	"github.com/DEADBA5E/CDB/source"
 	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DEADBA5E/SYNC/internal/drive"
-	"github.com/DEADBA5E/SYNC/internal/fixture"
 	"github.com/DEADBA5E/SYNC/internal/library"
-	"github.com/DEADBA5E/SYNC/pdb"
 )
 
 type rig struct {
@@ -32,9 +32,9 @@ type rig struct {
 func newRig(t testing.TB, more ...string) rig {
 	t.Helper()
 	r := rig{drive: t.TempDir(), music: t.TempDir(), t: t}
-	require.NoError(t, fixture.Tracks(r.music, append([]string{"House/one.wav", "House/two.wav", "Techno/three.wav"}, more...)...))
+	require.NoError(t, cdbtest.Tracks(r.music, append([]string{"House/one.wav", "House/two.wav", "Techno/three.wav"}, more...)...))
 	r.write(filepath.Join(r.music, "Set.m3u8"), "Techno/three.wav\nHouse/one.wav\n")
-	db, err := fixture.Library(t.Context(), r.music)
+	db, err := cdbtest.Library(t.Context(), r.music)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	r.db = db
@@ -96,7 +96,7 @@ func TestExport(t *testing.T) {
 			}, name: "cue", paths: []any{"/Contents/House/one.wav", "/Contents/House/two.wav", "/Contents/Techno/three.wav"}, want: "0 to move, 0 to remove, 11 up to date"},
 			{change: func(r rig) {
 				require.NoError(r.t, os.Rename(filepath.Join(r.music, "House"), filepath.Join(r.music, "Disco")))
-				require.NoError(r.t, fixture.Sync(r.t.Context(), r.db, r.music))
+				require.NoError(r.t, cdbtest.Sync(r.t.Context(), r.db, r.music))
 			}, name: "renamed folder", paths: []any{"/Contents/Disco/one.wav", "/Contents/Disco/two.wav", "/Contents/Techno/three.wav"}, want: "2 to move, 6 to remove"},
 			{change: func(r rig) {
 				require.NoError(r.t, os.Remove(filepath.Join(r.music, "House/one.wav")))
@@ -154,14 +154,14 @@ func TestExport(t *testing.T) {
 	t.Run("cues", func(t *testing.T) {
 		t.Parallel()
 		r := newRig(t)
-		r.change(`UPDATE cues SET comment = 'Drop', color_id = 3, loop_time_ms = 9000, time_ms = 8000 WHERE hot_cue = 5`)
+		r.change(`UPDATE cues SET comment = 'Drop', color_code = 3, loop_time_ms = 9000, time_ms = 8000 WHERE hot_cue = 5`)
 		r.export()
 		b, err := os.ReadFile(r.on(strings.TrimSuffix(r.tables().Tables["content"].Rows[0]["analysisDataFilePath"].(string), "DAT") + "EXT"))
 		require.NoError(t, err)
 		at := bytes.Index(b, []byte("PCP2\x00\x00\x00\x10\x00\x00\x00\x64\x00\x00\x00\x04"))
 		require.Positive(t, at, "rekordbox saves hot cue D as 5, and players read it as 4")
-		require.Equal(t, []byte{2, 0, 0x03, 0xe8, 0, 0, 0x1f, 0x40, 0, 0, 0x23, 0x28, 3}, b[at+0x10:at+0x1d])
-		require.True(t, bytes.HasPrefix(b[at+0x2c:], []byte("\x00D\x00r\x00o\x00p\x00\x00")))
+		require.Equal(t, []byte{2, 0, 0x03, 0xe8, 0, 0, 0x1f, 0x40, 0, 0, 0x23, 0x28, 0}, b[at+0x10:at+0x1d])
+		require.True(t, bytes.HasPrefix(b[at+0x2c:], []byte("\x00D\x00r\x00o\x00p\x00\x00\x03\x00\x38\xff")))
 	})
 	t.Run("ids", func(t *testing.T) {
 		t.Parallel()
@@ -182,7 +182,7 @@ func TestExport(t *testing.T) {
 		r := newRig(t)
 		r.write(filepath.Join(r.music, "Sets/A.m3u8"), "../House/one.wav\n")
 		r.write(filepath.Join(r.music, "Sets/B.m3u8"), "../House/two.wav\n")
-		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		require.NoError(t, cdbtest.Sync(t.Context(), r.db, r.music))
 		r.change(`INSERT INTO catalog_playlists (catalog_uuid, kind, name, position, uuid) SELECT catalog_uuid, 'folder', 'Sets', 9, 'sets' FROM catalog_playlists LIMIT 1`)
 		r.change(`UPDATE catalog_playlists SET parent_uuid = 'sets' WHERE name IN ('A', 'B')`)
 		r.export()
@@ -200,6 +200,36 @@ func TestExport(t *testing.T) {
 		require.Equal(t, int64(1), got["Sets"].attribute)
 		require.NotEqual(t, got["A"].place, got["B"].place)
 		require.NotEqual(t, got["Set"].place, got["Sets"].place)
+	})
+	t.Run("shared library", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("writes a drive and reads both databases")
+		}
+		t.Parallel()
+		r := rig{drive: t.TempDir(), music: t.TempDir(), t: t}
+		db, err := cdbtest.Shared(t.Context(), r.music)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+		r.export("-verify")
+		b, err := os.ReadFile(r.on(pdb.Path))
+		require.NoError(t, err)
+		old, err := pdb.ReadAll(b)
+		require.NoError(t, err)
+		want := cdbtest.SharedTracks()
+		for i := range want {
+			want[i].File = "/Contents/" + want[i].File
+		}
+		for _, tc := range []struct {
+			name   string
+			tables onelib.Tables
+		}{{name: "OneLibrary", tables: r.tables()}, {name: "PDB", tables: old}} {
+			t.Run(tc.name, func(t *testing.T) {
+				tracks, playlists, err := cdbtest.FromTables(tc.tables, func(p string) ([]byte, error) { return os.ReadFile(r.on(p)) })
+				require.NoError(t, err)
+				require.Equal(t, want, tracks)
+				require.Equal(t, cdbtest.SharedPlaylists(), playlists)
+			})
+		}
 	})
 	t.Run("part of a library", func(t *testing.T) {
 		t.Parallel()
@@ -301,11 +331,11 @@ func (r rig) play() {
 	b, err := pdb.Build(t)
 	require.NoError(r.t, err)
 	require.NoError(r.t, os.WriteFile(r.on(pdb.Path), b, 0o644))
-	require.NoError(r.t, os.WriteFile(r.on(pdb.ExtPath), fixture.Tags(1, 3), 0o644))
+	require.NoError(r.t, os.WriteFile(r.on(pdb.ExtPath), cdbtest.Tags(1, 3), 0o644))
 	require.NoError(r.t, onelib.WriteFile(r.t.Context(), r.on(onelib.LibraryPath), t))
 }
 
-// ! tagged lists the tracks that an exportExt.pdb written by fixture.Tags has tags for, by their paths.
+// ! tagged lists the tracks that an exportExt.pdb written by cdbtest.Tags has tags for, by their paths.
 func (r rig) tagged(ids map[any]string) (out []string) {
 	r.t.Helper()
 	const page, rows = 4096, 2
@@ -374,7 +404,7 @@ func TestKeep(t *testing.T) {
 			}, first: []string{three, two}, name: "removed track", said: "2 plays of tracks that are no longer in the library", tagged: []string{three}},
 			{change: func(r rig) {
 				require.NoError(r.t, os.Rename(filepath.Join(r.music, "House"), filepath.Join(r.music, "Disco")))
-				require.NoError(r.t, fixture.Sync(r.t.Context(), r.db, r.music))
+				require.NoError(r.t, cdbtest.Sync(r.t.Context(), r.db, r.music))
 			}, first: []string{three, "/Contents/Disco/two.wav", "/Contents/Disco/one.wav"}, name: "renamed folder", said: "2 play histories", second: []string{"/Contents/Disco/one.wav"}, tagged: []string{"/Contents/Disco/one.wav", three}},
 			{args: []string{"-force"}, change: func(r rig) { require.NoError(r.t, os.Remove(r.on("PIONEER/deadsync.db"))) }, first: []string{three, two, one}, name: "another program's library", said: "2 play histories", second: []string{one}, tagged: []string{one, three}},
 		} {
@@ -466,7 +496,7 @@ func TestKeep(t *testing.T) {
 		r.play()
 		r.change(`UPDATE tracks SET title = 'New'`)
 		r.export("-verify")
-		require.NoError(t, os.WriteFile(r.on(pdb.ExtPath), fixture.Tags(2), 0o644))
+		require.NoError(t, os.WriteFile(r.on(pdb.ExtPath), cdbtest.Tags(2), 0o644))
 		code, _, stderr := output(t, "verify", r.drive)
 		require.Zero(t, code, stderr)
 		r.write(r.on(pdb.ExtPath), "noise")
@@ -559,7 +589,7 @@ func TestKeep(t *testing.T) {
 		b, err := os.ReadFile(filepath.Join(r.music, "House/one.wav"))
 		require.NoError(t, err)
 		r.write(filepath.Join(r.music, "Copy/one.wav"), string(b))
-		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		require.NoError(t, cdbtest.Sync(t.Context(), r.db, r.music))
 		r.export()
 		tables := r.tables()
 		tables.Tables["myTag"].Rows = []onelib.Row{{"myTag_id": int64(77), "name": "Peak Time"}}
@@ -602,8 +632,8 @@ func TestKeep(t *testing.T) {
 		r.export()
 		r.play()
 		r.change(`UPDATE tracks SET title = 'New'`)
-		require.NoError(t, fixture.Tracks(r.music, "New/a.wav"))
-		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		require.NoError(t, cdbtest.Tracks(r.music, "New/a.wav"))
+		require.NoError(t, cdbtest.Sync(t.Context(), r.db, r.music))
 		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true})
 		require.NoError(t, err)
 		ctx, stop := context.WithCancel(t.Context())
@@ -660,8 +690,8 @@ func TestRoom(t *testing.T) {
 				r := newRig(t)
 				r.export()
 				require.NoError(t, os.RemoveAll(filepath.Join(r.music, "House")))
-				require.NoError(t, fixture.Tracks(r.music, "New/a.wav", "New/b.wav"))
-				require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+				require.NoError(t, cdbtest.Tracks(r.music, "New/a.wav", "New/b.wav"))
+				require.NoError(t, cdbtest.Sync(t.Context(), r.db, r.music))
 				p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true, Space: func(string) (int64, int64, error) { return tc.free, block, nil }})
 				require.NoError(t, err)
 				early := false
@@ -697,7 +727,7 @@ func TestRoom(t *testing.T) {
 		t.Parallel()
 		r := newRig(t)
 		r.export()
-		require.NoError(t, fixture.Tracks(r.music, "House/two.wav", "House/one.wav"))
+		require.NoError(t, cdbtest.Tracks(r.music, "House/two.wav", "House/one.wav"))
 		full := drive.Options{OneLibrary: true, PDB: true, Space: func(string) (int64, int64, error) { return spare + 600<<10, block, nil }}
 		for _, stopped := range []bool{true, false} {
 			p, err := drive.NewPlan(t.Context(), r.drive, r.library(), full)
@@ -727,9 +757,9 @@ func TestStop(t *testing.T) {
 		r.export()
 		before, err := os.ReadFile(r.on(onelib.LibraryPath))
 		require.NoError(t, err)
-		require.NoError(t, fixture.Tracks(r.music, "New/a.wav", "New/b.wav", "New/c.wav"))
+		require.NoError(t, cdbtest.Tracks(r.music, "New/a.wav", "New/b.wav", "New/c.wav"))
 		require.NoError(t, os.Remove(filepath.Join(r.music, "House/one.wav")))
-		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		require.NoError(t, cdbtest.Sync(t.Context(), r.db, r.music))
 		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true})
 		require.NoError(t, err)
 		ctx, stop := context.WithCancel(t.Context())
@@ -804,8 +834,8 @@ func TestStop(t *testing.T) {
 		r := newRig(t)
 		r.export()
 		require.NoError(t, os.RemoveAll(filepath.Join(r.music, "House")))
-		require.NoError(t, fixture.Tracks(r.music, "New/a.wav", "New/b.wav"))
-		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		require.NoError(t, cdbtest.Tracks(r.music, "New/a.wav", "New/b.wav"))
+		require.NoError(t, cdbtest.Sync(t.Context(), r.db, r.music))
 		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true, Space: func(string) (int64, int64, error) { return free, block, nil }})
 		require.NoError(t, err)
 		pulled := filepath.Join(t.TempDir(), filepath.Base(r.drive))
@@ -833,8 +863,8 @@ func TestStop(t *testing.T) {
 		before, err := os.ReadFile(r.on(receipt))
 		require.NoError(t, err)
 		require.NoError(t, os.Remove(filepath.Join(r.music, "House/one.wav")))
-		require.NoError(t, fixture.Tracks(r.music, "New/a.wav"))
-		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		require.NoError(t, cdbtest.Tracks(r.music, "New/a.wav"))
+		require.NoError(t, cdbtest.Sync(t.Context(), r.db, r.music))
 		r.export()
 		old := filepath.Join(t.TempDir(), "old.db")
 		r.write(old, string(before))

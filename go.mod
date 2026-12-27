@@ -5,7 +5,7 @@ go 1.27.3
 tool github.com/DEADBA5E/C0DE/cmd/god
 
 require (
-	github.com/DEADBA5E/CDB v0.5.0
+	github.com/DEADBA5E/CDB v0.6.0
 	github.com/cockroachdb/errors v1.14.0
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/image v0.49.0

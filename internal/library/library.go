@@ -9,21 +9,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"io/fs"
 	"maps"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
-	"strings"
 
 	cdb "github.com/DEADBA5E/CDB"
-	"github.com/DEADBA5E/CDB/folder"
+	"github.com/DEADBA5E/CDB/anlz"
 	"github.com/DEADBA5E/CDB/onelib"
 	"github.com/DEADBA5E/CDB/source"
 	"github.com/cockroachdb/errors"
-
-	"github.com/DEADBA5E/SYNC/anlz"
 )
 
 const (
@@ -56,7 +50,7 @@ type Export struct {
 }
 
 type loader struct {
-	analyses map[string]string
+	analyses map[string]cdb.Analysis
 	covers   map[string]string
 	cues     map[string][]cdb.Cue
 	db       *sql.DB
@@ -77,7 +71,7 @@ type analysisFile struct {
 // ! Load works out what a drive should hold without reading waveforms or pictures, which are most of a library.
 func Load(ctx context.Context, db *sql.DB, src source.Source, name string) (Export, error) {
 	l := &loader{
-		analyses: map[string]string{}, covers: map[string]string{}, cues: map[string][]cdb.Cue{}, db: db, files: map[string][]analysisFile{}, names: newNamer(), pictures: map[string][]File{}, rows: map[string][]cdb.CatalogTrack{}, src: src,
+		analyses: map[string]cdb.Analysis{}, covers: map[string]string{}, cues: map[string][]cdb.Cue{}, db: db, files: map[string][]analysisFile{}, names: newNamer(), pictures: map[string][]File{}, rows: map[string][]cdb.CatalogTrack{}, src: src,
 	}
 	out, err := l.load(ctx, name)
 	return out, errors.Wrap(err, "library")
@@ -110,8 +104,8 @@ func (l *loader) load(ctx context.Context, name string) (Export, error) {
 	slices.SortFunc(tracks, func(a, b cdb.Track) int { return cmp.Compare(a.Uuid, b.Uuid) })
 	exported := map[string]bool{}
 	for _, t := range tracks {
-		file, rel, size, ok := l.audio(t)
-		if !l.asked(rel) {
+		file, rel, size, ok := l.src.Audio(t, l.rows[t.Uuid])
+		if !l.src.Asked(rel) {
 			continue
 		}
 		if !ok {
@@ -122,9 +116,12 @@ func (l *loader) load(ctx context.Context, name string) (Export, error) {
 		t.FilePath = new(l.names.name(rel))
 		t.FileName, t.FileSize = new(path.Base(*t.FilePath)), new(size.Size())
 		l.export.Files = append(l.export.Files, File{Key: fmt.Sprintf("%d:%d", size.Size(), size.ModTime().UnixNano()), Path: *t.FilePath, Size: size.Size(), Source: file})
-		if analysis := l.analyses[t.Uuid]; analysis != "" && len(l.files[analysis]) > 0 {
-			lib.Analyses = append(lib.Analyses, cdb.Analysis{Selected: 1, TrackUuid: t.Uuid, Uuid: analysis})
-			lib.AnalysisFiles = append(lib.AnalysisFiles, l.analysis(analysis, "/"+*t.FilePath)...)
+		analysis := l.analyses[t.Uuid]
+		if analysis.Uuid != "" {
+			lib.Analyses = append(lib.Analyses, analysis)
+		}
+		if len(l.files[analysis.Uuid]) > 0 {
+			lib.AnalysisFiles = append(lib.AnalysisFiles, l.analysis(analysis.Uuid, "/"+*t.FilePath)...)
 		} else {
 			l.export.Unanalyzed++
 		}
@@ -154,7 +151,7 @@ func (l *loader) index(ctx context.Context, q *cdb.Queries) error {
 	}
 	for _, a := range analyses {
 		if a.Selected == 1 {
-			l.analyses[a.TrackUuid] = a.Uuid
+			l.analyses[a.TrackUuid] = a
 		}
 	}
 	cues, err := q.ListCues(ctx)
@@ -192,50 +189,11 @@ func (l *loader) index(ctx context.Context, q *cdb.Queries) error {
 	return l.artwork(ctx)
 }
 
-// ! audio finds the file of a track. The library's own folder comes first, because the address saved with
-// ! a track is out of date once the folder was moved.
-func (l *loader) audio(t cdb.Track) (file, rel string, info fs.FileInfo, ok bool) {
-	var found []string
-	for _, r := range l.rows[t.Uuid] {
-		if r.FilePath != nil && r.FileUri != nil {
-			found = append(found, filepath.Join(l.src.Root, filepath.FromSlash(*r.FilePath)))
-			rel = cmp.Or(rel, *r.FilePath)
-		}
-	}
-	for _, r := range l.rows[t.Uuid] {
-		if r.FileUri == nil {
-			continue
-		}
-		if p, err := folder.URIPath(*r.FileUri); err == nil && strings.HasPrefix(*r.FileUri, "file:") {
-			found = append(found, p)
-		}
-	}
-	if t.FilePath != nil {
-		found = append(found, filepath.Join(l.src.Root, filepath.FromSlash(*t.FilePath)))
-		if filepath.IsAbs(*t.FilePath) {
-			found = append(found, *t.FilePath)
-		}
-		rel = cmp.Or(rel, *t.FilePath)
-	}
-	for _, p := range found {
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-			return p, cmp.Or(rel, filepath.Base(p)), st, true
-		}
-	}
-	return "", cmp.Or(rel, t.Uuid), nil, false
-}
-
-func (l *loader) asked(rel string) bool {
-	return len(l.src.Scopes) == 0 || slices.ContainsFunc(l.src.Scopes, func(s string) bool {
-		return s == "" || rel == s || strings.HasPrefix(rel, s+"/")
-	})
-}
-
 func (l *loader) analysis(uuid, audio string) []cdb.AnalysisFile {
 	var out []cdb.AnalysisFile
 	cues := make([]anlz.Cue, len(l.cues[uuid]))
 	for i, c := range l.cues[uuid] {
-		cues[i] = cue(c)
+		cues[i] = anlz.FromCDB(c)
 	}
 	base := l.names.analysis(anlz.Dir(audio))
 	for _, f := range l.files[uuid] {
@@ -257,33 +215,6 @@ func (l *loader) makeAnalysis(ctx context.Context, uuid, kind, audio string, cue
 	}
 	b, err := anlz.Rewrite(data, kind, audio, cues, vbr)
 	return b, errors.Wrapf(err, "analysis of %s", audio)
-}
-
-func cue(c cdb.Cue) anlz.Cue {
-	const skipped = 4
-	out := anlz.Cue{
-		Color:   anlz.Color{Blue: byte(value(c.ColorBlue)), Code: byte(value(c.ColorCode)), Green: byte(value(c.ColorGreen)), Red: byte(value(c.ColorRed))},
-		ColorID: byte(value(c.ColorID)), Denominator: uint16(value(c.LoopDenominator)), Hot: uint32(max(value(c.HotCue), 0)), LoopMs: anlz.NoLoop,
-		Numerator: uint16(value(c.LoopNumerator)), TimeMs: uint32(max(value(c.TimeMs), 0)),
-	}
-	// ! rekordbox numbers hot cues 1, 2, 3, 5 to 9
-	if out.Hot > skipped {
-		out.Hot--
-	}
-	if c.Comment != nil {
-		out.Comment = *c.Comment
-	}
-	if v := value(c.LoopTimeMs); v > 0 {
-		out.LoopMs = uint32(v)
-	}
-	return out
-}
-
-func value(p *int64) int64 {
-	if p == nil {
-		return 0
-	}
-	return *p
 }
 
 func digest(parts ...string) string {
@@ -321,8 +252,8 @@ func (l *loader) playlists(ctx context.Context, q *cdb.Queries, catalog string, 
 	slices.SortStableFunc(lists, func(a, b cdb.CatalogPlaylist) int {
 		return cmp.Or(cmp.Compare(a.CatalogUuid, b.CatalogUuid), cmp.Compare(a.Position, b.Position), cmp.Compare(a.Name, b.Name))
 	})
-	if !l.asked("") {
-		lists = used(lists, size)
+	if !l.src.Asked("") {
+		lists = source.Used(lists, size)
 	}
 	count := map[string]int64{}
 	for i := range lists {
@@ -334,24 +265,6 @@ func (l *loader) playlists(ctx context.Context, q *cdb.Queries, catalog string, 
 		count[parent]++
 	}
 	return lists, kept, nil
-}
-
-// ! used leaves out the playlists and folders that have nothing in them.
-func used(lists []cdb.CatalogPlaylist, size map[string]int64) []cdb.CatalogPlaylist {
-	parents := map[string]*string{}
-	for _, p := range lists {
-		parents[p.Uuid] = p.ParentUuid
-	}
-	keep := map[string]bool{}
-	for _, p := range lists {
-		if size[p.Uuid] == 0 {
-			continue
-		}
-		for at := &p.Uuid; at != nil && !keep[*at]; at = parents[*at] {
-			keep[*at] = true
-		}
-	}
-	return slices.DeleteFunc(lists, func(p cdb.CatalogPlaylist) bool { return !keep[p.Uuid] })
 }
 
 // ! identify gives each track the ids that players remember it by, which must differ between tracks, also

@@ -9,9 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DEADBA5E/CDB/cdbtest"
 	"github.com/stretchr/testify/require"
-
-	"github.com/DEADBA5E/SYNC/internal/fixture"
 )
 
 func TestCompanions(t *testing.T) {
@@ -29,8 +28,8 @@ func TestCompanions(t *testing.T) {
 				format(t, tc.format, r.drive)
 				r.export("-verify")
 				require.Empty(t, companions(t, r.drive))
-				require.NoError(t, fixture.Tracks(r.music, "New/four.wav"))
-				require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+				require.NoError(t, cdbtest.Tracks(r.music, "New/four.wav"))
+				require.NoError(t, cdbtest.Sync(t.Context(), r.db, r.music))
 				r.change(`UPDATE tracks SET title = 'New'`)
 				r.export("-verify")
 				require.Empty(t, companions(t, r.drive))

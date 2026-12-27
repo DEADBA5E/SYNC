@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"image"
@@ -12,9 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/DEADBA5E/CDB/cdbtest"
 	"github.com/stretchr/testify/require"
-
-	"github.com/DEADBA5E/SYNC/internal/fixture"
 )
 
 const (
@@ -62,18 +62,19 @@ func differs(a, b image.Image) (n int) {
 }
 
 // ! TestPlayers loads an exported track on the players' own firmware. It needs a checkout of
-// ! github.com/DEADBA5E/cdj-nxs2-qemu with their firmware installed, named by SYNC_EMULATOR.
+// ! github.com/DEADBA5E/cdj-nxs2-qemu, named by CDJ_EMULATOR, with their firmware installed in it or in CDJ_ROOT.
 func TestPlayers(t *testing.T) {
 	if testing.Short() {
-		t.Skip("boots three players")
+		t.Skip("boots four players")
 	}
-	emulator := os.Getenv("SYNC_EMULATOR")
+	emulator := os.Getenv("CDJ_EMULATOR")
 	if emulator == "" {
-		t.Skip("SYNC_EMULATOR doesn't name an emulator checkout")
+		t.Skip("CDJ_EMULATOR doesn't name an emulator checkout")
 	}
+	root, python := cmp.Or(os.Getenv("CDJ_ROOT"), emulator), cmp.Or(os.Getenv("CDJ_TOOLS_PYTHON"), filepath.Join(emulator, ".venv/bin/python"))
 	music, stick := t.TempDir(), t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(music, "Click 120.wav"), fixture.Click(fixture.Seconds), 0o644))
-	db, err := fixture.Library(t.Context(), music)
+	require.NoError(t, os.WriteFile(filepath.Join(music, "Click 120.wav"), cdbtest.Click(cdbtest.Seconds), 0o644))
+	db, err := cdbtest.Library(t.Context(), music)
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 	code, _, stderr := output(t, "export", "-verify", "-o", stick, music)
@@ -89,12 +90,13 @@ func TestPlayers(t *testing.T) {
 			wave  image.Rectangle
 		}{
 			{cues: image.Rect(120, 625, 1160, 646), idle: 28, model: "cdj3000v322", name: "PDB on CDJ-3000 3.22", story: browseCDJ, title: image.Rect(100, 44, 890, 128), wave: image.Rect(120, 660, 1160, 712)},
-			{cues: image.Rect(120, 625, 1160, 646), idle: 28, model: "cdj3000", name: "OneLibrary on CDJ-3000 3.64", story: browseCDJ, title: image.Rect(100, 44, 890, 128), wave: image.Rect(120, 660, 1160, 712)},
-			{cues: image.Rect(128, 626, 530, 644), idle: 26, model: "omnisduo", name: "OneLibrary on OMNIS-DUO 1.23", story: browseDuo, title: image.Rect(132, 526, 540, 552), wave: image.Rect(138, 646, 512, 684)},
+			{cues: image.Rect(120, 625, 1160, 646), idle: 28, model: "cdj3000v330", name: "OneLibrary on CDJ-3000 3.30", story: browseCDJ, title: image.Rect(100, 44, 890, 128), wave: image.Rect(120, 660, 1160, 712)},
+			{cues: image.Rect(128, 626, 530, 644), idle: 26, model: "omnisduov123", name: "OneLibrary on OMNIS-DUO 1.23", story: browseDuo, title: image.Rect(132, 526, 540, 552), wave: image.Rect(138, 646, 512, 684)},
+			{cues: image.Rect(128, 626, 530, 644), idle: 26, model: "omnisduo", name: "OneLibrary on OMNIS-DUO 2.00", story: browseDuo, title: image.Rect(132, 526, 540, 552), wave: image.Rect(138, 646, 512, 684)},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				if _, err := os.Stat(filepath.Join(emulator, "extract", tc.model)); err != nil {
+				if _, err := os.Stat(filepath.Join(root, "extract", tc.model)); err != nil {
 					t.Skipf("no firmware for %s", tc.model)
 				}
 				const firstPort = 7400
@@ -106,7 +108,7 @@ func TestPlayers(t *testing.T) {
 					out, err := cmd.CombinedOutput()
 					require.NoError(t, err, "%s", out)
 				}
-				run(nil, filepath.Join(emulator, ".venv/bin/python"), "scripts/media/make_usb_image.py", stick, img, "64")
+				run(nil, python, "scripts/media/make_usb_image.py", stick, img, "64")
 				run([]string{
 					"CDJ_MCU=0", fmt.Sprintf("CDJ_VM_PANEL_PORT=%d", firstPort+10*i+1), fmt.Sprintf("CDJ_VM_QMP_PORT=%d", firstPort+10*i), "MEDIA_IMG_SRC=" + img, "NOSOUND=0",
 				}, "bash", "scripts/media/film.sh", "--model", tc.model, "--out", frames, "--fps", "1", "--idle-s", fmt.Sprint(tc.idle), "--play-s", "1", "--story", tc.story)

@@ -11,10 +11,10 @@ import (
 	"slices"
 
 	"github.com/DEADBA5E/CDB/onelib"
+	"github.com/DEADBA5E/CDB/pdb"
 	"github.com/cockroachdb/errors"
 
 	"github.com/DEADBA5E/SYNC/internal/library"
-	"github.com/DEADBA5E/SYNC/pdb"
 )
 
 // ! Kept counts what players and rekordbox added to the databases that an export replaces.

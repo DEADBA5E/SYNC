@@ -35,8 +35,8 @@ A drive can hold two databases, and players differ in which they read:
 | Player | `export.pdb` | `exportLibrary.db` (OneLibrary) |
 | --- | --- | --- |
 | CDJ-3000, firmware 3.22 | Yes | No |
-| CDJ-3000, firmware 3.64 | Only without a OneLibrary | Yes |
-| OMNIS-DUO, firmware 1.23 | No | Yes |
+| CDJ-3000, firmware 3.30 | Only without a OneLibrary | Yes |
+| OMNIS-DUO, firmware 1.23 and 2.00 | No | Yes |
 
 `deadsync` writes both unless told otherwise.
 
@@ -49,10 +49,10 @@ god vet
 god test
 ```
 
-`TestPlayers` loads an exported track on the players' own firmware. It needs a checkout of [cdj-nxs2-qemu](https://github.com/DEADBA5E/cdj-nxs2-qemu) with the `cdj3000`, `cdj3000v322` and `omnisduo` firmware installed, and skips without it:
+`god test -short` is fast and needs nothing else. `TestPlayers` is slow: it loads an exported track on the players' own firmware. It needs a checkout of [cdj-nxs2-qemu](https://github.com/DEADBA5E/cdj-nxs2-qemu) with the `cdj3000v322`, `cdj3000v330`, `omnisduo` and `omnisduov123` firmware installed there or in `CDJ_ROOT`, and skips without it:
 
 ```sh
-SYNC_EMULATOR=~/src/cdj-nxs2-qemu god test
+CDJ_EMULATOR=~/src/cdj-nxs2-qemu god test
 ```
 
 Add `SYNC_SCREENS=DIR` to keep each player's screen.
