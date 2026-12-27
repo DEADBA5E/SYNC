@@ -1,0 +1,18 @@
+{
+  "base": "552015ea3ccc9162b6e5bc4306e98e8c73667c4b",
+  "commit": "dd4163688dad6066256115b734eefd9dcd28e12b",
+  "cost_usd": 0.7925585,
+  "findings": [
+    {
+      "file": "internal/library/library.go",
+      "line": 25,
+      "message": "The analysis writer changed (a cue with only color_code 3 now gets RGB 00 38 ff), but analysisVersion stays \"2\". The file key only covers the source sha, path and anlz.FromCDB's cues, so if CDB fills colors in Rewrite rather than FromCDB (I couldn't read CDB to check), drives already exported count as up to date and keep the old hot cue colors. Bump analysisVersion, and databaseVersion too if the PDB or OneLibrary writer's output changed for the same tables.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Moves the PDB, analysis and fixture code to CDB v0.6.0 and passes the whole selected analysis on, so tempo, key and cue colors follow CDB's rules. Nothing blocking in this repo's code, but CDB's source wasn't readable here, so its new behavior is unreviewed; one question about refreshing existing drives remains.",
+  "tree": "7fc9300e01183fc79b666c78e4b4902b62a2b7df",
+  "version": 1
+}
