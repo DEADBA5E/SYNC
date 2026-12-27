@@ -310,6 +310,42 @@ func TestBuild(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, rows(t, b)[0])
 	})
+	t.Run("tracks share pages", func(t *testing.T) {
+		const header, info, minimum, page, total = 0x28, 19, 5, 4096, 300
+		in := tables(total, "")
+		for i, r := range in.Tables["content"].Rows {
+			r["djComment"], r["title"] = strings.Repeat("é", i*37%120), fmt.Sprintf("Track %d", i+1)
+		}
+		b, err := pdb.Build(in)
+		require.NoError(t, err)
+		le := binary.LittleEndian
+		var pages int
+		var titles []string
+		for at := page; at < len(b); at += page {
+			p := b[at:][:page]
+			kind, slots := le.Uint32(p[8:]), int(le.Uint32(p[0x18:])&0x1fff)
+			if p[0x1b] != 0x34 {
+				continue
+			}
+			require.Contains(t, []uint32{0, info}, kind)
+			require.Equal(t, uint16(1<<slots-2), le.Uint16(p[page-4:]), "only the first row of page %d is deleted", at/page)
+			require.Equal(t, slots-1, int(le.Uint32(p[0x18:])>>13&0x7ff))
+			if kind != 0 {
+				continue
+			}
+			pages++
+			for i := 1; i < slots; i++ {
+				row := p[header+int(le.Uint16(p[page-6-2*i:])):]
+				require.Equal(t, uint16(i)<<5, le.Uint16(row[2:]), "slot %d of page %d", i, at/page)
+				titles = append(titles, trackText(row)[17])
+			}
+		}
+		require.Less(t, pages, total/minimum)
+		require.Len(t, titles, total)
+		for i, title := range titles {
+			require.Equal(t, fmt.Sprintf("Track %d", i+1), title)
+		}
+	})
 }
 
 func TestRead(t *testing.T) {

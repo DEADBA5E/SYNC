@@ -111,20 +111,20 @@ func assemble(tables [][][]byte) ([]byte, error) {
 
 func chunk(table int, rows [][]byte) ([][][]byte, error) {
 	var out [][][]byte
-	used := 0
+	slots, used := 0, 0
 	for _, r := range rows {
 		if len(r)+2+groupTail > heapSize {
 			return nil, errors.Newf("pdb: a row of table %d has %d bytes, which don't fit in a page", table, len(r))
 		}
-		n := 1
-		if len(out) > 0 {
-			n += len(out[len(out)-1])
-		}
-		full := used+len(r)+2*n+groupTail*((n+groupRows-1)/groupRows) > heapSize
-		if len(out) == 0 || full || table == tracks || table == info {
-			out, used = append(out, nil), 0
+		full := used+len(r)+2*(slots+1)+groupTail*((slots+groupRows)/groupRows) > heapSize
+		if len(out) == 0 || full {
+			out, slots, used = append(out, nil), 0, 0
+			if table == tracks || table == info {
+				slots, used = 1, len(deleted(table, r))
+			}
 		}
 		out[len(out)-1] = append(out[len(out)-1], r)
+		slots++
 		used += len(r)
 	}
 	return out, nil
