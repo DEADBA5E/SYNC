@@ -1,0 +1,24 @@
+{
+  "base": "62045c333a44afb6c6fd4fc225662b25ca7d70be",
+  "commit": "c57d095899022a4ff95b9f29f3d6d6ad7e0f6c80",
+  "cost_usd": 0.5969203,
+  "findings": [
+    {
+      "file": "internal/command/export_test.go",
+      "line": 798,
+      "message": "This test builds the journal by hand from a finished receipt, and `writes the receipt last` only checks that a journal exists, so no test reads back what `note` wrote. If `note` left out new files or `gone` entries, the tests would still pass, but a pulled-out drive would ask for -force. Copy the drive from the progress callback of a second export, as `pulled out with half a file` does for a first one, and export to that copy.",
+      "severity": "advice"
+    },
+    {
+      "file": "internal/drive/manifest.go",
+      "line": 186,
+      "message": "Both arguments of CombineErrors are evaluated, so the journal is removed even when syncDrive fails and the new receipt may not be on the drive yet. If the old receipt is what survives, files copied in this export are unlisted and the next export asks for -force. Return the sync error before removing the journal.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "During an export, only the differences from the receipt are noted in a journal in PIONEER/.deadsync, and the full receipt is written once at the end. I found no blocking problem from reading the code (I didn't run the tests), but one failure ordering and one test gap are worth fixing.",
+  "tree": "c53124ac51ed07fc1f094cb4e9be7186907258b1",
+  "version": 1
+}
