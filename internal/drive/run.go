@@ -55,9 +55,14 @@ func (p Plan) Run(ctx context.Context, progress Progress) error {
 		}
 	}
 	if p.Empty() {
+		if !maps.Equal(p.old.Files, p.old.receipt) {
+			if err := errors.CombineErrors(p.old.write(ctx, p.root), syncDrive(p.root)); err != nil {
+				return errors.Wrap(err, "drive")
+			}
+		}
 		return errors.Wrap(os.RemoveAll(local(p.root, stagingPath)), "drive")
 	}
-	r := &runner{known: p.old.folded(), manifest: manifest{Files: maps.Clone(p.old.Files), Version: manifestVersion}, plan: p, progress: progress, saved: time.Now(), total: p.Bytes()}
+	r := &runner{known: p.old.folded(), manifest: manifest{Files: maps.Clone(p.old.Files), Version: manifestVersion, receipt: p.old.receipt}, plan: p, progress: progress, saved: time.Now(), total: p.Bytes()}
 	maps.DeleteFunc(r.manifest.Files, func(_ string, e entry) bool { return e.Foreign })
 	if err := r.build(ctx); err != nil {
 		return err
@@ -69,7 +74,7 @@ func (p Plan) Run(ctx context.Context, progress Progress) error {
 		return errors.Wrap(err, "drive")
 	}
 	err := r.apply(ctx)
-	if saving := errors.CombineErrors(r.save(ctx), syncDrive(p.root)); saving != nil {
+	if saving := errors.CombineErrors(r.save(ctx, r.manifest.write), syncDrive(p.root)); saving != nil {
 		return errors.CombineErrors(err, saving)
 	}
 	if r.swapping {
@@ -94,7 +99,7 @@ func (r *runner) apply(ctx context.Context) error {
 		r.expect(db)
 		r.manifest.Files[db] = entry{Foreign: r.manifest.Files[db].Foreign, SHA256: was.SHA256, Size: was.Size}
 	}
-	if err := r.manifest.write(ctx, p.root); err != nil {
+	if err := r.manifest.note(ctx, p.root); err != nil {
 		return err
 	}
 	if err := r.copyAll(ctx); err != nil {
@@ -137,13 +142,16 @@ func makeDir(dir string) error {
 	return err
 }
 
-// ! sweep removes what a stopped export was writing, but not the folder.
+// ! sweep removes what a stopped export was writing, but not the folder or the journal.
 func sweep(root string) error {
 	left, err := os.ReadDir(local(root, stagingPath))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.Wrap(err, "drive")
 	}
 	for _, f := range left {
+		if f.Name() == path.Base(journalPath) {
+			continue
+		}
 		if err := os.RemoveAll(filepath.Join(local(root, stagingPath), f.Name())); err != nil {
 			return errors.Wrap(err, "drive")
 		}
@@ -159,12 +167,12 @@ func (r *runner) forget(file string) {
 }
 
 // ! save makes the drive hold what the manifest says before it says so.
-func (r *runner) save(ctx context.Context) error {
+func (r *runner) save(ctx context.Context, write func(context.Context, string) error) error {
 	if err := syncDrive(r.plan.root); err != nil {
 		return errors.Wrap(err, "drive")
 	}
 	r.saved = time.Now()
-	return r.manifest.write(ctx, r.plan.root)
+	return write(ctx, r.plan.root)
 }
 
 // ! makeRoom only gives up the old library's files first when the new ones don't fit beside them.
@@ -178,7 +186,7 @@ func (r *runner) makeRoom() error {
 	}
 	blocks := func(n int64) int64 { return (n + block - 1) / block * block }
 	const spare = 4 << 20
-	need := int64(spare) + r.folders()*block + 2*blocks(r.receipt())
+	need := int64(spare) + r.folders()*block + 3*blocks(r.receipt())
 	for _, f := range r.plan.Copy {
 		need += blocks(f.Size)
 	}
@@ -304,7 +312,7 @@ func (r *runner) copy(ctx context.Context, f library.File, staging string, buf [
 	if time.Since(r.saved) < checkpoint {
 		return nil
 	}
-	return r.save(ctx)
+	return r.save(ctx, r.manifest.note)
 }
 
 func (r *runner) advance(n int64, file string) {
@@ -434,14 +442,17 @@ func (r *runner) publish(ctx context.Context) error {
 		delete(r.manifest.Files, m.From)
 		r.prune(m.From)
 	}
-	if err := r.save(ctx); err != nil {
+	if err := r.save(ctx, r.manifest.note); err != nil {
 		return err
 	}
 	if err := r.swapAll(staged); err != nil {
 		return err
 	}
 	maps.Copy(r.manifest.Files, entries)
-	return r.save(ctx)
+	if len(r.plan.Delete) == 0 {
+		return nil
+	}
+	return r.save(ctx, r.manifest.note)
 }
 
 // ! swapAll takes the old My Tags away first, so a drive that is pulled out never has tags on the wrong tracks. The

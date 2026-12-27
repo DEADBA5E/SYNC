@@ -13,6 +13,7 @@ import (
 
 	"github.com/DEADBA5E/CDB/onelib"
 	"github.com/DEADBA5E/CDB/source"
+	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DEADBA5E/SYNC/internal/drive"
@@ -716,6 +717,7 @@ func TestRoom(t *testing.T) {
 }
 
 func TestStop(t *testing.T) {
+	const journal, receipt = "PIONEER/.deadsync/deadsync.db", "PIONEER/deadsync.db"
 	t.Run("keeps the old library", func(t *testing.T) {
 		if testing.Short() {
 			t.Skip("writes a drive three times")
@@ -768,6 +770,86 @@ func TestStop(t *testing.T) {
 		r.export()
 		code, _, stderr := output(t, "verify", r.drive)
 		require.Zero(t, code, stderr)
+		require.Len(t, r.paths(), 3)
+	})
+	t.Run("writes the receipt last", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		before, err := os.ReadFile(r.on(receipt))
+		require.NoError(t, err)
+		r.change(`UPDATE cues SET time_ms = time_ms + 1`)
+		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true})
+		require.NoError(t, err)
+		calls := 0
+		require.NoError(t, p.Run(t.Context(), func(int64, int64, string) {
+			calls++
+			now, err := os.ReadFile(r.on(receipt))
+			require.NoError(t, err)
+			require.Equal(t, before, now)
+			require.FileExists(t, r.on(journal))
+		}))
+		require.NotZero(t, calls)
+		after, err := os.ReadFile(r.on(receipt))
+		require.NoError(t, err)
+		require.NotEqual(t, before, after)
+		require.NoFileExists(t, r.on(journal))
+	})
+	t.Run("pulled out of a full drive", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("exports many times")
+		}
+		t.Parallel()
+		const block, free = 4096, 4<<20 + 700<<10
+		r := newRig(t)
+		r.export()
+		require.NoError(t, os.RemoveAll(filepath.Join(r.music, "House")))
+		require.NoError(t, fixture.Tracks(r.music, "New/a.wav", "New/b.wav"))
+		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		p, err := drive.NewPlan(t.Context(), r.drive, r.library(), drive.Options{OneLibrary: true, PDB: true, Space: func(string) (int64, int64, error) { return free, block, nil }})
+		require.NoError(t, err)
+		pulled := filepath.Join(t.TempDir(), filepath.Base(r.drive))
+		require.NoError(t, p.Run(t.Context(), func(done, total int64, _ string) {
+			if _, err := os.Stat(pulled); err != nil && done == total {
+				require.NoError(t, os.CopyFS(pulled, os.DirFS(r.drive)))
+			}
+		}))
+		r.drive = pulled
+		require.FileExists(t, r.on(journal))
+		require.FileExists(t, r.on("Contents/New/a.wav"))
+		require.NoFileExists(t, r.on("Contents/House/one.wav"))
+		require.Contains(t, r.export(), "0 to move, 0 to remove")
+		code, _, stderr := output(t, "verify", r.drive)
+		require.Zero(t, code, stderr)
+		require.Len(t, r.paths(), 3)
+	})
+	t.Run("pulled out before the receipt", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("exports many times")
+		}
+		t.Parallel()
+		r := newRig(t)
+		r.export()
+		before, err := os.ReadFile(r.on(receipt))
+		require.NoError(t, err)
+		require.NoError(t, os.Remove(filepath.Join(r.music, "House/one.wav")))
+		require.NoError(t, fixture.Tracks(r.music, "New/a.wav"))
+		require.NoError(t, fixture.Sync(t.Context(), r.db, r.music))
+		r.export()
+		old := filepath.Join(t.TempDir(), "old.db")
+		r.write(old, string(before))
+		db, err := sql.Open("sqlite", r.on(receipt))
+		require.NoError(t, err)
+		_, err = db.Exec(`ATTACH ? AS old; INSERT INTO files SELECT path, 0, '', '', -1 FROM old.files WHERE path NOT IN (SELECT path FROM main.files)`, old)
+		require.NoError(t, errors.CombineErrors(err, db.Close()))
+		require.NoError(t, os.Mkdir(r.on(filepath.Dir(journal)), 0o755))
+		require.NoError(t, os.Rename(r.on(receipt), r.on(journal)))
+		r.write(r.on(receipt), string(before))
+		code, _, stderr := output(t, "verify", r.drive)
+		require.Zero(t, code, stderr)
+		require.Contains(t, r.export(), "0 files to write (0 B), 0 to move, 0 to remove")
+		require.NoDirExists(t, r.on(filepath.Dir(journal)))
+		require.Contains(t, r.export("-verify"), "0 files to write (0 B), 0 to move, 0 to remove")
 		require.Len(t, r.paths(), 3)
 	})
 }
