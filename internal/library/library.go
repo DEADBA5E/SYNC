@@ -33,7 +33,7 @@ const (
 	contentLink     = 788224
 	coverFolders    = 256
 	coverNumbers    = 1 << 24
-	databaseVersion = "2"
+	databaseVersion = "3"
 )
 
 // ! A File belongs on the drive. Key changes when its content does. It is copied from Source, or made by
