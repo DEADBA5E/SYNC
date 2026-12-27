@@ -11,11 +11,11 @@ import (
 	"slices"
 
 	"github.com/DEADBA5E/CDB/onelib"
+	"github.com/DEADBA5E/CDB/pdb"
 	"github.com/cockroachdb/errors"
 	_ "modernc.org/sqlite"
 
 	"github.com/DEADBA5E/SYNC/internal/library"
-	"github.com/DEADBA5E/SYNC/pdb"
 )
 
 const (
