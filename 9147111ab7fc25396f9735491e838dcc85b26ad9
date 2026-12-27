@@ -1,0 +1,11 @@
+{
+  "base": "48ae2540b6a45869d3a1ddf777b401bf4cd1a723",
+  "commit": "2a07b7d9a4d1b819c4f32470e57a4dde1f1f6254",
+  "cost_usd": 0.3324779,
+  "findings": [],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Packs several track rows into each PDB page, with one deleted copy of the first row per page, and bumps the database version so existing drives are rewritten. The space accounting matches the page writer and I found no problems by reading the code; I could not run the tests.",
+  "tree": "9147111ab7fc25396f9735491e838dcc85b26ad9",
+  "version": 1
+}
