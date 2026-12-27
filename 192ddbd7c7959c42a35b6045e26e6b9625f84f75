@@ -1,0 +1,18 @@
+{
+  "base": "48ae2540b6a45869d3a1ddf777b401bf4cd1a723",
+  "commit": "e66fc6c6e3a3b48a8d729f814bd92ae8d101050b",
+  "cost_usd": 0.6468357,
+  "findings": [
+    {
+      "file": "internal/library/library.go",
+      "line": 270,
+      "message": "No test covers the newly imported cues. cue() assumes rekordbox database numbering (1, 2, 3, 5 to 9) and decrements anything above 4, but analysis files number hot cues 1 to 8. If CDB 0.5.0 stores those numbers unconverted, D and E both export as D and F to H shift down one. I could not read the CDB source to check whether it converts them. Add an export test with hot cues D and E present only in the analysis files.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Updates CDB from 0.4.0 to 0.5.0, so hot cues stored only in a rekordbox drive's analysis files reach exports. The go.mod and go.sum changes are consistent and nothing in the repo looks broken by them, but I could not read the CDB 0.5.0 source, so its behavior and API compatibility are unverified.",
+  "tree": "192ddbd7c7959c42a35b6045e26e6b9625f84f75",
+  "version": 1
+}
