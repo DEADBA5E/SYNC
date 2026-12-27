@@ -82,7 +82,10 @@ github.com/DEADBA5E/SYNC/internal/command
       too small
   TestStop
     keeps the old library [slow]
+    pulled out before the receipt [slow]
+    pulled out of a full drive [slow]
     pulled out with half a file
+    writes the receipt last
   TestUsage
     rejects
       drive is a file
