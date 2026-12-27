@@ -1,0 +1,18 @@
+{
+  "base": "62045c333a44afb6c6fd4fc225662b25ca7d70be",
+  "commit": "e24044d49c717a7261ce40cc1a4249c2a1a82af9",
+  "cost_usd": 0.5181892,
+  "findings": [
+    {
+      "file": "internal/drive/manifest.go",
+      "line": 64,
+      "message": "A journal that can't be read now makes export and verify fail even when the receipt is intact, and only -force recovers. The existing \"damaged list\" case only damages PIONEER/deadsync.db, so neither this error nor the -force path, where sweep keeps the bad journal until write drops it, is tested. A regression there could leave a drive that keeps asking for -force; add a case for a damaged PIONEER/.deadsync/deadsync.db.",
+      "severity": "advice"
+    }
+  ],
+  "reviewed": true,
+  "reviewer": "claude claude-haiku-5-5 claude-opus-5-6",
+  "summary": "Exports now keep interim progress in a small journal in the staging folder and replace the full receipt only at the end. From reading the code, the order of syncs, renames and journal removal looks safe if a drive is pulled out. I did not run the tests.",
+  "tree": "5d96b9be41ba141f75fb0616eabb19463baaf1fa",
+  "version": 1
+}
